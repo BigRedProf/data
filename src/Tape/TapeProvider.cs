@@ -42,6 +42,20 @@ namespace BigRedProf.Data.Tape
 		}
 		#endregion
 
+		#region protected static methods
+		/// <summary>
+		/// Creates a <see cref="Tape"/> wrapping the given provider and ID. <see cref="Tape"/>'s
+		/// constructor is internal because a tape has no meaning apart from the provider that
+		/// backs it, but a provider implemented outside this assembly still needs to hand one
+		/// back from <see cref="FetchAllTapesInternal"/> and <see cref="TryFetchTapeInternal"/>.
+		/// This is that seam.
+		/// </summary>
+		protected static Tape CreateTape(TapeProvider provider, Guid tapeId)
+		{
+			return new Tape(provider, tapeId);
+		}
+		#endregion
+
 		#region abstract methods
 		/// <summary>
 		/// Retrieves all tapes from the underlying data source.
