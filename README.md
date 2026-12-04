@@ -108,4 +108,4 @@ BigRedProf.Data is licensed under the MIT License. See LICENSE for more informat
 
 ## Contact
 
-For questions, suggestions, or issues, please contact Professor at [BigRedProf@outlook.com](BigRedProf@outlook.com).
+For questions, suggestions, or issues, please contact Professor at [BigRedProf@outlook.com](mailto:BigRedProf@outlook.com).
