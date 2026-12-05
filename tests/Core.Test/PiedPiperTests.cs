@@ -3,6 +3,7 @@ using BigRedProf.Data.Core.Internal.PackRats;
 using BigRedProf.Data.Core.PackRats;
 using BigRedProf.Data.Test._TestHelpers;
 using System;
+using System.IO;
 using Xunit;
 
 namespace BigRedProf.Data.Test
@@ -533,6 +534,133 @@ namespace BigRedProf.Data.Test
 		}
 		[Fact]
 		[Trait("Region", "methods")]
+		public void SaveDatumToFile_ShouldThrowWhenPathIsNull()
+		{
+			IPiedPiper piedPiper = new PiedPiper();
+			piedPiper.RegisterCorePackRats();
+			Datum datum = new Datum(CoreSchema.TextUtf8, "1010");
+
+			Assert.Throws<ArgumentNullException>(
+				() =>
+				{
+					piedPiper.SaveDatumToFile(null, datum);
+				}
+			);
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
+		public void SaveDatumToFile_ShouldThrowWhenDatumIsNull()
+		{
+			IPiedPiper piedPiper = new PiedPiper();
+			piedPiper.RegisterCorePackRats();
+
+			using (TempDir tempDir = CreatePiedPiperTempDir())
+			{
+				string path = Path.Combine(tempDir.Path, "test.datum");
+
+				Assert.Throws<ArgumentNullException>(
+					() =>
+					{
+						piedPiper.SaveDatumToFile(path, null);
+					}
+				);
+			}
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
+		public void LoadDatumFromFile_ShouldThrowWhenPathIsNull()
+		{
+			IPiedPiper piedPiper = new PiedPiper();
+			piedPiper.RegisterCorePackRats();
+
+			Assert.Throws<ArgumentNullException>(
+				() =>
+				{
+					piedPiper.LoadDatumFromFile(null);
+				}
+			);
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
+		public void SaveDatumToFile_And_LoadDatumFromFile_ShouldRoundTripANonByteAlignedCode()
+		{
+			// The worked example from docs/standalone-datum-file.md: an 11-bit code, which does
+			// not end on a byte boundary, under a schema identifier nobody here has registered a
+			// pack rat for. Loading must still succeed -- only Unpack<M> may fail on an unknown
+			// schema, and only when asked to interpret the result.
+			IPiedPiper piedPiper = new PiedPiper();
+			piedPiper.RegisterCorePackRats();
+
+			const string schemaId = "4f6a1b2c-0000-0000-0000-000000000001";
+			Datum datum = new Datum(schemaId, "10110110101");
+
+			using (TempDir tempDir = CreatePiedPiperTempDir())
+			{
+				string path = Path.Combine(tempDir.Path, "test.datum");
+
+				piedPiper.SaveDatumToFile(path, datum);
+				Datum roundTripped = piedPiper.LoadDatumFromFile(path);
+
+				Assert.Equal(datum, roundTripped);
+				Assert.Equal(19, new FileInfo(path).Length);
+			}
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
+		public void SaveDatumToFile_And_LoadDatumFromFile_ShouldRoundTripAByteAlignedCode()
+		{
+			IPiedPiper piedPiper = new PiedPiper();
+			piedPiper.RegisterCorePackRats();
+
+			Datum datum = piedPiper.PackDatum<string>("Memorial Stadium", CoreSchema.TextUtf8);
+
+			using (TempDir tempDir = CreatePiedPiperTempDir())
+			{
+				string path = Path.Combine(tempDir.Path, "test.datum");
+
+				piedPiper.SaveDatumToFile(path, datum);
+				Datum roundTripped = piedPiper.LoadDatumFromFile(path);
+
+				Assert.Equal(datum, roundTripped);
+				Assert.Equal("Memorial Stadium", roundTripped.Unpack<string>(piedPiper));
+			}
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
+		public void LoadDatumFromFile_ShouldThrowEndOfStreamExceptionWhenFileIsTruncated()
+		{
+			IPiedPiper piedPiper = new PiedPiper();
+			piedPiper.RegisterCorePackRats();
+
+			Datum datum = piedPiper.PackDatum<string>("Memorial Stadium", CoreSchema.TextUtf8);
+
+			using (TempDir tempDir = CreatePiedPiperTempDir())
+			{
+				string path = Path.Combine(tempDir.Path, "test.datum");
+				piedPiper.SaveDatumToFile(path, datum);
+
+				byte[] bytes = File.ReadAllBytes(path);
+				File.WriteAllBytes(path, bytes[0..(bytes.Length - 1)]);
+
+				// EndOfStreamException propagates uncaught, per docs/standalone-datum-file.md
+				// §3: a truncated .datum file surfaces as a fault, never as a wrong or partial
+				// Datum.
+				Assert.Throws<EndOfStreamException>(
+					() =>
+					{
+						piedPiper.LoadDatumFromFile(path);
+					}
+				);
+			}
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
 		public void DefineCoreTraits_ShouldDefineKindAsAGuid()
 		{
 			IPiedPiper piedPiper = new PiedPiper();
@@ -599,6 +727,11 @@ namespace BigRedProf.Data.Test
 			byte[] byteArray = piedPiper.SaveCodeToByteArray(code);
 			Code roundTrippedCode = piedPiper.LoadCodeFromByteArray(byteArray);
 			Assert.Equal(code, roundTrippedCode);
+		}
+
+		private static TempDir CreatePiedPiperTempDir()
+		{
+			return new TempDir(Path.Combine(Path.GetTempPath(), "UnitTests.PiedPiper"));
 		}
 		#endregion
 	}
