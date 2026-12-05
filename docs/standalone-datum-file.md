@@ -1,15 +1,16 @@
 # Standalone `.datum` files (draft)
 
-> Parent: [#93](https://github.com/BigRedProf/data/issues/93). This is a provisional
-> design note, not a decision — see *Decisions for Russell* below. No production code,
-> test fixtures, published signatures, serialized formats, build scripts, or release
-> changes accompany this note.
+> Parent: [#93](https://github.com/BigRedProf/data/issues/93). Russell decided the open
+> questions in his review of [PR #107](https://github.com/BigRedProf/data/pull/107) —
+> see §5, *Decisions*. No production code, test fixtures, published signatures,
+> serialized formats, build scripts, or release changes accompany this note;
+> implementation is tracked separately in #93.
 
 #93 asks for a way to save and load a single packed [`Datum`](../src/Core/Datum.cs) as a
 file, so an app can persist something like settings, and a tool such as modlr can
 inspect, edit, and round-trip the same file independently. This note proposes the file
-representation, compares two places the save/load entry points could live, and lists
-what Russell needs to decide before anyone implements it.
+representation, compares two places the save/load entry points could live, and records
+the decisions Russell made before implementation (§5).
 
 ## 1. What already exists
 
@@ -36,7 +37,7 @@ for, so pad bits are simply never requested. `IPiedPiper` already has one preced
 this exact shape: `SaveCodeToByteArray` / `LoadCodeFromByteArray` wrap a `Code` the same
 way, through `StreamBitWriter` / `StreamBitReader`, into a byte array.
 
-**Recommendation:** a `.datum` file is nothing more than a `Datum` packed under
+**Decision:** a `.datum` file is nothing more than a `Datum` packed under
 `CoreSchema.Datum`, written through a `StreamBitWriter` over the file's bytes, with no
 added file-level header. The schema identifier and the exact bit count are already
 explicit fields inside that framing, which is everything the acceptance criteria ask
@@ -64,8 +65,11 @@ exactly this 19-byte file (verified by actually packing and unpacking it, not by
   the remaining 3 land in the low 3 bits of byte 19.
 - The high 5 bits of byte 19 (`00000`) are pad, added by `Dispose` when it flushed the
   last partial byte. They are not part of the code and are never claimed to be: the
-  length field says 11, so a reader asks for exactly 11 bits and stops. Loading this
-  file and asking `Unpack<M>` returns the same 11-bit code and the same schema id.
+  length field says 11, so a reader asks for exactly 11 bits and stops.
+- Loading this file is one step and recovers the schema id and `Code` unchanged — the
+  same 11-bit code, the same schema id. Interpreting the payload is a separate, later
+  step: only calling `Unpack<M>(piedPiper)` on the resulting `Datum` turns the `Code`
+  into a model, and only that step can fail (§3, *Unknown schema*).
 
 ## 3. Padding, truncation, and malformed input
 
@@ -73,10 +77,12 @@ exactly this 19-byte file (verified by actually packing and unpacking it, not by
 partial byte. It is never a field — a reader never reads it, because it never asks for
 more bits than the length field names.
 
-**Truncation.** If the file is shorter than the framing claims — the length field says
-40 bits but only 20 remain — `StreamBitReader.ReadBits` throws `EndOfStreamException`,
-which faults the reader (per `BitStream`'s documented fault behavior). A truncated
-`.datum` file surfaces as that exception, not as a wrong or partial `Datum`.
+**Truncation (decision).** If the file is shorter than the framing claims — the length
+field says 40 bits but only 20 remain — `StreamBitReader.ReadBits` throws
+`EndOfStreamException`, which faults the reader (per `BitStream`'s documented fault
+behavior). Russell decided this propagates as-is for v1, consistent with the existing
+reader contract: no `.datum`-specific wrapper exception. A truncated `.datum` file
+surfaces as `EndOfStreamException`, not as a wrong or partial `Datum`.
 
 **Unknown schema.** Not malformed. Per the ontology, an unread datum is still a datum:
 loading a file whose schema id nobody has registered a pack rat for still succeeds —
@@ -101,8 +107,13 @@ an `IPiedPiper` passed in — packing the length field and the schema id require
 pack rats, and interpreting the payload later requires the caller's own registry — so it
 would not remove a dependency, only add a second place to look for the same operation.
 
-**Recommendation:** extend `IPiedPiper`, alongside `SaveCodeToByteArray` /
-`LoadCodeFromByteArray`, rather than introduce a second file API.
+**Decision:** extend `IPiedPiper` with `SaveDatumToFile(string path, Datum datum)` and
+`LoadDatumFromFile(string path)` — symmetric names, each taking a `string path`,
+following the parameter convention of
+[`System.IO.File.Open`](https://learn.microsoft.com/dotnet/api/system.io.file.open).
+The existing byte-array methods, `SaveCodeToByteArray` and `LoadCodeFromByteArray`,
+stay exactly as they are; retiring or folding them into the new pair is out of scope
+for #93.
 
 **Where schema lookup happens.** Loading a `.datum` file never looks up the payload's
 schema at all — it only needs the two core schemas above. Schema lookup happens later and
@@ -112,26 +123,28 @@ separately, inside `Datum.Unpack<M>(piedPiper)`, which calls
 one app loads successfully in a completely different app that has never heard of the
 original schema: load always succeeds; only `Unpack` can fail, and only there.
 
-## 5. Decisions for Russell
+## 5. Decisions
 
-1. **File-level magic/version.** This note recommends none — the framing is already
-   self-describing (schema id first, explicit length). `TapeHeader` carries a
-   human-readable `TAPE|v1|...` magic for a different reason (so `cat`/`head` show
-   something, and so a tape series can be identified before anything is parsed). Does a
-   single-datum file need the same, or is self-describing framing enough for v1?
-2. **Entry point shape.** `SaveDatumToFile(string path, Datum)` /
-   `LoadDatumFromFile(string path)` directly on `IPiedPiper`, or byte-array-returning
-   methods (mirroring `SaveCodeToByteArray` / `LoadCodeFromByteArray` exactly) with thin
-   file-path wrappers layered separately?
-3. **Truncation's exception surface.** Is propagating `EndOfStreamException` (as
-   `BitStream` already documents and `DatumPackRat` inherits for free) an acceptable
-   public contract for v1, or should a `.datum`-specific exception wrap it?
-4. **Settings-file demonstration.** #93's fourth acceptance criterion asks for a worked
-   app-settings example (load, change, save, load again). Scope that into the same PR as
-   the implementation, or treat it as a follow-up once save/load exist?
+Russell decided all four open questions in his review of
+[PR #107](https://github.com/BigRedProf/data/pull/107#pullrequestreview-6205356317):
+
+1. **File-level magic/version.** None. The framing stays self-describing (schema id
+   first, explicit length) — no `TapeHeader`-style magic for a single-datum file.
+2. **Entry point shape.** `SaveDatumToFile` / `LoadDatumFromFile` directly on
+   `IPiedPiper`, each taking a `string path` (§4). The existing byte-array methods are
+   untouched; retiring them is a separate, later decision.
+3. **Truncation's exception surface.** `EndOfStreamException` propagates uncaught,
+   consistent with the existing reader contract (§3). No `.datum`-specific wrapper.
+4. **Test scope for #93.** A fast unit-test round trip with deterministic datum
+   contents, covering the exact schema id and non-byte-aligned bit count (§2) and the
+   truncation case (§3). Follow the disposable `TempDir` precedent already used in
+   `Tape.Test`, with cleanup on failure. No app-settings scenario in this test — the
+   settings-file worked example from #93's fourth acceptance criterion is a separate,
+   later demonstration, not part of this round-trip test.
 
 ## 6. Explicitly out of scope here
 
 No wire format, public signature, or package contract changes in this note or this PR —
-this is documentation only, and the recommendation above is provisional pending Russell's
-decisions in §5.
+this is documentation only. §5 records Russell's decisions; implementing them (the new
+`IPiedPiper` methods, their tests, and the settings-file demonstration) is #93's work,
+not this PR's.
