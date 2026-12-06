@@ -8,12 +8,14 @@ framework.
 
 ## Scripts
 
-| Script                  | Invoked by    | Purpose                                                                    |
-| ----------------------- | ------------- | -------------------------------------------------------------------------- |
-| `common.ps1`            | (dot-sourced) | Shared helpers: `Write-Step`, `Invoke-Checked`, `Test-CommandExists`, `Get-RepoRoot`, `Test-DotEnvEncoding` |
-| `doctor.ps1`            | `task doctor` | Toolchain diagnostics; checks Task, .NET, PowerShell, and `.env` encoding   |
-| `bootstrap/windows.ps1` | developer     | Idempotent Windows toolchain provisioning                                  |
-| `bootstrap/ubuntu.sh`   | developer     | Idempotent Ubuntu toolchain provisioning                                   |
+| Script                  | Invoked by        | Purpose                                                                    |
+| ----------------------- | ----------------- | -------------------------------------------------------------------------- |
+| `common.ps1`            | (dot-sourced)     | Shared helpers: `Write-Step`, `Invoke-Checked`, `Test-CommandExists`, `Get-RepoRoot`, `Test-DotEnvEncoding` |
+| `doctor.ps1`            | `task doctor`     | Toolchain diagnostics; checks Task, .NET, PowerShell, and `.env` encoding   |
+| `pack-local.ps1`        | `task pack:local` | Packs the NuGet packages into the shared local feed, for testing sibling repositories without publishing |
+| `release.ps1`           | `task release`    | Tags a version, which is the only thing that triggers nuget.org publishing in CI |
+| `bootstrap/windows.ps1` | developer         | Idempotent Windows toolchain provisioning                                  |
+| `bootstrap/ubuntu.sh`   | developer         | Idempotent Ubuntu toolchain provisioning                                   |
 
 The bootstrap scripts are the narrow exception to Task-owned orchestration:
 they install Task itself and therefore cannot be Task commands. This repository
@@ -23,16 +25,22 @@ repositories (`stories`, `digihouse`) have those because they deploy services.
 
 ## Publishing
 
-Three packages are pushed to GitHub Packages by `.github/workflows/dotnet.yml`
-on a push to `main`:
+Three packages are pushed to **nuget.org** by `.github/workflows/dotnet.yml`,
+and only when a `v*` tag is pushed — both the NuGet login step and the push
+step are gated on `startsWith(github.ref, 'refs/tags/v')`. A merge to `main`
+builds and tests (`task verify`) but publishes nothing:
 
 - `BigRedProf.Data.Core`
 - `BigRedProf.Data.PackRatCompiler` — the `prc` tool that sibling repositories
   restore via their `.config/dotnet-tools.json`
 - `BigRedProf.Data.Tape`
 
-`task pack` builds them locally into `artifacts/packages` and deliberately
-cannot push, so nothing local can release a package by accident.
+`task pack` builds them locally into `artifacts/packages`, and `task
+pack:local` packs them into a shared local feed for testing against sibling
+repositories; both deliberately cannot push, so nothing local can release a
+package by accident. `task release` (`script/release.ps1`) is what actually
+triggers a release — it tags the commit, and that tag is what CI publishes
+from.
 
 This repository is the base of the BigRedProf stack — `content`, `stories`, and
 `digihouse` all consume these packages — so a breaking change here ripples
