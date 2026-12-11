@@ -66,6 +66,10 @@ tasks:
     cmds:
       - task: build
       - task: test
+      # Bash decision tests for cj-wake.yml. Skipped where bash is not the
+      # developer shell; CI is ubuntu and runs this.
+      - cmd: bash .github/workflows/cj-wake.test.sh
+        platforms: [linux, darwin]
 
   clean:
     desc: Remove build outputs and artifacts
