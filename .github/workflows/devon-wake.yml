@@ -43,68 +43,6 @@ jobs:
           # devon-wake-script
           set -euo pipefail
 
-          # HMAC-SHA256 of the exact request body (RFC 2104). The secret is
-          # read from the environment into a 0600 file, then openssl dgst
-          # hashes the pads. openssl's -hmac flag would put the secret on
-          # argv, and OpenSSL 3 cannot take that key from the environment.
-          hmac_sha256_hex() {
-            local body_file="$1"
-            local key_file="$2"
-            local padded ipad opad inner outer
-            local key_len cur opad_len b ip op hex
-            padded="${WORK}/padded"
-            ipad="${WORK}/ipad"
-            opad="${WORK}/opad"
-            inner="${WORK}/inner"
-            outer="${WORK}/outer"
-            key_len="$(wc -c < "$key_file" | tr -d '[:space:]')"
-            if [ "$key_len" -gt 64 ]; then
-              openssl dgst -sha256 -binary "$key_file" > "$padded"
-            else
-              cp "$key_file" "$padded"
-            fi
-            cur="$(wc -c < "$padded" | tr -d '[:space:]')"
-            if [ "$cur" -lt 64 ]; then
-              dd if=/dev/zero bs=1 count="$((64 - cur))" status=none >> "$padded"
-            fi
-            : > "$ipad"
-            : > "$opad"
-            while read -r b; do
-              [ -n "$b" ] || continue
-              ip=$((b ^ 16#36))
-              op=$((b ^ 16#5c))
-              printf '%b' "\\x$(printf '%02x' "$ip")" >> "$ipad"
-              printf '%b' "\\x$(printf '%02x' "$op")" >> "$opad"
-            done < <(od -An -t u1 -v -w1 "$padded")
-            rm -f "$padded"
-            cur="$(wc -c < "$ipad" | tr -d '[:space:]')"
-            opad_len="$(wc -c < "$opad" | tr -d '[:space:]')"
-            if [ "$cur" -ne 64 ] || [ "$opad_len" -ne 64 ]; then
-              echo "Could not compute wake signature." >&2
-              exit 1
-            fi
-            cat "$ipad" "$body_file" | openssl dgst -sha256 -binary > "$inner"
-            cur="$(wc -c < "$inner" | tr -d '[:space:]')"
-            if [ "$cur" -ne 32 ]; then
-              echo "Could not compute wake signature." >&2
-              exit 1
-            fi
-            cat "$opad" "$inner" | openssl dgst -sha256 -binary > "$outer"
-            rm -f "$ipad" "$opad" "$inner"
-            cur="$(wc -c < "$outer" | tr -d '[:space:]')"
-            if [ "$cur" -ne 32 ]; then
-              echo "Could not compute wake signature." >&2
-              exit 1
-            fi
-            hex="$(od -An -tx1 -v "$outer" | tr -d '[:space:]')"
-            rm -f "$outer"
-            if ! printf '%s' "$hex" | grep -Eq '^[0-9a-f]{64}$'; then
-              echo "Could not compute wake signature." >&2
-              exit 1
-            fi
-            SIG_HEX="$hex"
-          }
-
           payloads=()
 
           add_payload() {
@@ -152,7 +90,7 @@ jobs:
           }
 
           finish() {
-            local payload key_file body_file header_file
+            local payload
             if [ "${#payloads[@]}" -eq 0 ]; then
               exit 0
             fi
@@ -160,27 +98,21 @@ jobs:
               echo "DEVON_WAKE_SECRET isn't set; not waking." >&2
               exit 0
             fi
+            # header_file stays global so the EXIT trap can still see it.
             umask 077
-            WORK="$(mktemp -d)"
-            trap 'rm -rf "${WORK:-}"' EXIT
-            key_file="${WORK}/key"
-            body_file="${WORK}/body"
-            header_file="${WORK}/header"
-            printf '%s' "$DEVON_WAKE_SECRET" > "$key_file"
+            header_file="$(mktemp)"
+            chmod 600 "$header_file"
+            trap 'rm -f "${header_file:-}"' EXIT
+            printf 'Authorization: Bearer %s\n' "$DEVON_WAKE_SECRET" > "$header_file"
             unset DEVON_WAKE_SECRET
             for payload in "${payloads[@]}"; do
-              printf '%s' "$payload" > "$body_file"
-              SIG_HEX=""
-              hmac_sha256_hex "$body_file" "$key_file"
-              printf 'X-Hub-Signature-256: sha256=%s\n' "$SIG_HEX" > "$header_file"
-              curl --fail --silent --show-error \
+              printf '%s\n' "$payload" | curl --fail --silent --show-error \
                 -X POST \
                 -H "@${header_file}" \
                 -H "Content-Type: application/json" \
-                --data-binary @"$body_file" \
+                --data-binary @- \
                 "https://api2.cursor.sh/automations/webhook/eaca5e5e-96d1-575b-921e-17aa2a418d65"
             done
-            rm -f "$key_file"
           }
 
           case "${EVENT_NAME:-}:${EVENT_ACTION:-}" in
