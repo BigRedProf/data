@@ -8,6 +8,7 @@ The GitHub **issue** holds ownership and durable work state. A pull request hold
 | --- | --- | --- |
 | `owner:cj` | CJ scopes, coordinates review and decides readiness | GitHub Action sends a webhook on the owner label or a signed issue handoff; receiver deduplicates by issue/handoff |
 | `owner:cousin-claude` plus `ready` | Cousin Claude implements or fixes | One MIKE dispatcher polls eligible issues every five minutes |
+| `owner:devon` | Devon is a developer like Cousin Claude, does not use `ready`, and hands back with `owner:cj` | `devon-wake.yml` wakes him |
 | `owner:russell` | Russell makes a critical contract/release decision or merges | Assign the issue to BigRedProf so GitHub notifies him |
 
 `cj-wake.yml` also wakes CJ when Codex edits a pull-request summary so `code_review.status` becomes `completed` (sent as `codex`), and when the `.NET` CI workflow finishes `success` or `failure` on a pull request (sent as `ci`).

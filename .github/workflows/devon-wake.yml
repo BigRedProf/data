@@ -1,0 +1,148 @@
+name: Wake Devon
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  wake:
+    # Runner-start guard. The wake decision itself is the bash below.
+    if: >-
+      ${{
+        (github.event_name == 'issues' && github.event.label.name == 'owner:devon')
+        || (github.event_name == 'issue_comment'
+            && github.event.action == 'created'
+            && github.event.issue.pull_request == null
+            && contains(github.event.comment.body, 'Next owner: owner:devon')
+            && !contains(github.event.comment.body, '—Devon'))
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Wake Devon
+        env:
+          DEVON_WAKE_SECRET: ${{ secrets.DEVON_WAKE_SECRET }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          LABEL: ${{ github.event.label.name }}
+          LABEL_ID: ${{ github.event.label.id }}
+          ISSUE_UPDATED_AT: ${{ github.event.issue.updated_at }}
+          ISSUE_URL: ${{ github.event.issue.html_url }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_URL: ${{ github.event.comment.html_url }}
+          ACTOR: ${{ github.actor }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          # devon-wake-script
+          set -euo pipefail
+
+          payloads=()
+
+          add_payload() {
+            local issue_number="$1"
+            local event="$2"
+            local handoff_id="$3"
+            local handoff_url="$4"
+            case "$issue_number" in
+              ''|*[!0-9]*)
+                echo "Refusing to wake without a numeric issue number." >&2
+                exit 1
+                ;;
+            esac
+            if [ -z "$handoff_id" ]; then
+              echo "Refusing to wake without a handoff id." >&2
+              exit 1
+            fi
+            if [ -z "$handoff_url" ]; then
+              echo "Refusing to wake without a handoff url." >&2
+              exit 1
+            fi
+            if [ -z "${REPO:-}" ]; then
+              echo "REPO isn't set" >&2
+              exit 1
+            fi
+            payloads+=("$(
+              jq -cn \
+                --arg repo "${REPO}" \
+                --argjson issue "$issue_number" \
+                --arg event "$event" \
+                --arg handoff_id "$handoff_id" \
+                --arg handoff_url "$handoff_url" \
+                --arg actor "${ACTOR:-}" \
+                --arg label "${LABEL:-}" \
+                '{
+                  repo: $repo,
+                  issue: $issue,
+                  event: $event,
+                  handoff_id: $handoff_id,
+                  handoff_url: $handoff_url,
+                  actor: $actor,
+                  label: (if $label == "" then null else $label end)
+                }'
+            )")
+          }
+
+          finish() {
+            local payload
+            if [ "${#payloads[@]}" -eq 0 ]; then
+              exit 0
+            fi
+            if [ -z "${DEVON_WAKE_SECRET:-}" ]; then
+              echo "DEVON_WAKE_SECRET isn't set; not waking." >&2
+              exit 0
+            fi
+            # header_file stays global so the EXIT trap can still see it.
+            umask 077
+            header_file="$(mktemp)"
+            chmod 600 "$header_file"
+            trap 'rm -f "${header_file:-}"' EXIT
+            printf 'Authorization: Bearer %s\n' "$DEVON_WAKE_SECRET" > "$header_file"
+            unset DEVON_WAKE_SECRET
+            for payload in "${payloads[@]}"; do
+              printf '%s\n' "$payload" | curl --fail --silent --show-error \
+                -X POST \
+                -H "@${header_file}" \
+                -H "Content-Type: application/json" \
+                --data-binary @- \
+                "https://api2.cursor.sh/automations/webhook/eaca5e5e-96d1-575b-921e-17aa2a418d65"
+            done
+          }
+
+          case "${EVENT_NAME:-}:${EVENT_ACTION:-}" in
+            issues:labeled)
+              if [ "${LABEL:-}" = "owner:devon" ]; then
+                if [ -n "${LABEL_ID:-}" ]; then
+                  handoff_id="${LABEL_ID}"
+                else
+                  handoff_id="${LABEL}${ISSUE_UPDATED_AT:-}"
+                fi
+                add_payload "${ISSUE_NUMBER:-}" "labeled" "$handoff_id" "${ISSUE_URL:-}"
+              fi
+              ;;
+            issue_comment:created)
+              if [ "${IS_PULL_REQUEST:-}" != "true" ]; then
+                case "${COMMENT_BODY:-}" in
+                  *'Next owner: owner:devon'*)
+                    case "${COMMENT_BODY:-}" in
+                      *'—Devon'*) ;;
+                      *)
+                        add_payload "${ISSUE_NUMBER:-}" "comment" "${COMMENT_ID:-}" "${COMMENT_URL:-}"
+                        ;;
+                    esac
+                    ;;
+                esac
+              fi
+              ;;
+            *)
+              ;;
+          esac
+
+          finish
+          # end-devon-wake-script
