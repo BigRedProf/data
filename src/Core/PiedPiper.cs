@@ -567,6 +567,40 @@ namespace BigRedProf.Data.Core
 
 			return code;
 		}
+
+		/// <inheritdoc/>
+		public void SaveDatumToFile(string path, Datum datum)
+		{
+			if (path == null)
+				throw new ArgumentNullException(nameof(path));
+
+			if (datum == null)
+				throw new ArgumentNullException(nameof(datum));
+
+			PackRat<Datum> packRat = GetPackRat<Datum>(CoreSchema.Datum);
+			using (FileStream fileStream = new FileStream(path, FileMode.Create, FileAccess.Write))
+			using (StreamBitWriter stream = new StreamBitWriter(fileStream))
+			{
+				packRat.PackModel(stream, datum);
+			}
+		}
+
+		/// <inheritdoc/>
+		public Datum LoadDatumFromFile(string path)
+		{
+			if (path == null)
+				throw new ArgumentNullException(nameof(path));
+
+			Datum datum;
+			PackRat<Datum> packRat = GetPackRat<Datum>(CoreSchema.Datum);
+			using (FileStream fileStream = new FileStream(path, FileMode.Open, FileAccess.Read))
+			using (StreamBitReader stream = new StreamBitReader(fileStream))
+			{
+				datum = packRat.UnpackModel(stream);
+			}
+
+			return datum;
+		}
 		#endregion
 
 		#region internal methods

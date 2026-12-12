@@ -285,6 +285,24 @@ namespace BigRedProf.Data.Core
 		/// <param name="byteArray">The byte array to load.</param>
 		/// <returns>The code.</returns>
 		Code LoadCodeFromByteArray(byte[] byteArray);
+
+		/// <summary>
+		/// Saves a <see cref="Datum"/> to a standalone <c>.datum</c> file: its schema identifier,
+		/// the exact bit length of its code, and the code itself, with no added file-level header.
+		/// </summary>
+		/// <param name="path">The path of the file to write.</param>
+		/// <param name="datum">The datum to save.</param>
+		void SaveDatumToFile(string path, Datum datum);
+
+		/// <summary>
+		/// Loads a <see cref="Datum"/> previously saved by
+		/// <see cref="SaveDatumToFile(string, Datum)"/>. Loading never looks up a pack rat for the
+		/// datum's own schema; only <see cref="Datum.Unpack{M}(IPiedPiper)"/> does that, and only
+		/// when the caller asks to interpret the result.
+		/// </summary>
+		/// <param name="path">The path of the file to read.</param>
+		/// <returns>The datum.</returns>
+		Datum LoadDatumFromFile(string path);
 	}
 	#endregion
 }
