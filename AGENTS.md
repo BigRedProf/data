@@ -122,6 +122,70 @@ orchestration.
 
 ---
 
+## The MIKE Issue Dispatcher
+
+A scheduled worker on Russell's machine MIKE picks up issues in this repository
+on its own. Every five minutes it looks for an open issue labeled **both**
+`ready` and `owner:cousin-claude` and not `needs-russell`, claims one, and runs
+a single bounded headless Claude Code session against a fresh clone. The worker
+opens a pull request, posts a checkpoint comment, and removes the labels. It
+never merges, releases, tags or publishes — `git tag`, `task release`,
+`task pack` and `dotnet nuget` are denied to it outright, because a `v*` tag
+here publishes to nuget.org permanently.
+
+The labels are the whole contract. An issue with no `ready` label is never
+touched, so labeling one is the only way to start work, and parking one as
+`needs-russell` is the way to stop it.
+
+**One worker serves several repositories.** The same installation also serves
+`BigRedProf/content`, through a single scheduled task, a single lock and a
+single claim, so there is never more than one worker running anywhere. Each
+repository gets its own clone and a worker is refused if the clone's `origin` is
+not the repository it was started for. The repositories are polled round-robin,
+so a queue in one cannot starve another.
+
+The source of truth is `script/cousin-claude.ps1` **in the content repository**,
+not here, precisely so the two cannot drift into two racing workers. Its header
+documents the design; `BigRedProf/content#11` and #94 carry the pilot evidence.
+
+### Stopping and recovering it
+
+These commands affect every repository the dispatcher serves, this one and
+content alike. Run them from a content checkout:
+
+```powershell
+task dispatch:status
+```
+
+```powershell
+task dispatch:disable
+```
+
+```powershell
+task dispatch:enable
+```
+
+`disable` stops new work from starting; a worker already running finishes its
+session. `uninstall` removes the scheduled task and keeps state and logs. With
+no content checkout to hand, the installed copy does the same thing:
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.bigredprof\dispatcher\cousin-claude.ps1" -Action Disable
+```
+
+To stop just this repository, remove `BigRedProf/data` from the `$Repos` table in
+the source script and re-run `task dispatch:install`; content keeps running.
+
+Recovery needs no intervention. A tick that finds a claim it did not write knows
+the tick that wrote it is dead, confirms the recorded process has stopped before
+touching anything, and then judges the run by what the worker actually left
+behind. A worker still running is left alone until its claim expires. A run that
+failed twice parks its issue as `needs-russell` rather than retrying forever. The
+decision log is `%USERPROFILE%\.bigredprof\dispatcher\logs\dispatcher.log`,
+and one record per run is in `runs.jsonl` beside it.
+
+---
+
 ## Notes
 
 The canonical/shared version of common PowerShell utilities lives in the
