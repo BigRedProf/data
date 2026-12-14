@@ -32,7 +32,6 @@ jobs:
           EVENT_ACTION: ${{ github.event.action }}
           IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
           LABEL: ${{ github.event.label.name }}
-          LABEL_ID: ${{ github.event.label.id }}
           ISSUE_UPDATED_AT: ${{ github.event.issue.updated_at }}
           ISSUE_URL: ${{ github.event.issue.html_url }}
           COMMENT_ID: ${{ github.event.comment.id }}
@@ -118,11 +117,7 @@ jobs:
           case "${EVENT_NAME:-}:${EVENT_ACTION:-}" in
             issues:labeled)
               if [ "${LABEL:-}" = "owner:devon" ]; then
-                if [ -n "${LABEL_ID:-}" ]; then
-                  handoff_id="${LABEL_ID}"
-                else
-                  handoff_id="${LABEL}${ISSUE_UPDATED_AT:-}"
-                fi
+                handoff_id="${LABEL}${ISSUE_UPDATED_AT:-}"
                 add_payload "${ISSUE_NUMBER:-}" "labeled" "$handoff_id" "${ISSUE_URL:-}"
               fi
               ;;
