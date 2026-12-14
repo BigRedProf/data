@@ -162,7 +162,7 @@ LABEL_ID=4242
 ISSUE_NUMBER=33
 ISSUE_URL='https://github.com/BigRedProf/data/issues/33'
 ISSUE_UPDATED_AT='2026-12-12T06:17:00Z'
-run_case "owner label" 0 1 labeled 33 4242 'https://github.com/BigRedProf/data/issues/33' '"owner:devon"' yes
+run_case "owner label" 0 1 labeled 33 'owner:devon2026-12-12T06:17:00Z' 'https://github.com/BigRedProf/data/issues/33' '"owner:devon"' yes
 
 reset
 EVENT_NAME=issue_comment
