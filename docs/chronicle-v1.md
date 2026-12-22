@@ -1,6 +1,6 @@
 # Chronicle v1
 
-Design draft for [#116](https://github.com/BigRedProf/data/issues/116). Read [Fundamentals](fundamentals.md) first. This proposal defines behavior. Details of the transaction encoding, Story APIs and Library organization remain open.
+Design draft for [#116](https://github.com/BigRedProf/data/issues/116). Read [Fundamentals](fundamentals.md) first. This proposal defines behavior. See [Story v1](story-v1.md) for the proposed Scribe and Storyteller contracts. Details of the transaction encoding and Library organization remain open.
 
 **A Chronicle is a Story of Stories and their associated media resources. A single authoritative writer establishes a common chronology across all constituent Stories by recording atomic transactions.**
 
@@ -35,6 +35,8 @@ To tell a constituent Story, select its entries in transaction order and preserv
 An application can also write every business event to a single Story and derive other Stories later. A projector might derive a Story of freshman touchdowns by applying eligibility rules to the play-by-play. Rebuilding that Story requires both the history and those rules.
 
 A bookmark through transaction 147 defines a consistent point across every constituent Story, including one whose last entry was in transaction 120. Independent projections can lag. A projection may report progress through 147 only after processing all relevant effects through that transaction.
+
+For a SQL projection, use one database transaction to check the previously processed bookmark, apply the effects of one or more complete Chronicle transactions and persist the new bookmark. For example, condition the progress update on the expected prior bookmark and roll back all projection changes if it affects no row. This prevents two workers from committing the same batch. Resume from the committed projection bookmark after a crash. A Storyteller can have delivered more than the database has committed.
 
 ## Reading an entry
 
