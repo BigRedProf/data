@@ -42,6 +42,15 @@ Participants agree on the schema for their scribbles. The Chronicle requires no 
 
 Charlie knows the transaction format, the designated media resource history Story and its schema. He resolves each Story identifier and uses the Code length to skip unrelated payloads. He can therefore verify media obligations without a football PackRat. If he cannot resolve a token or interpret a required media decision, he can continue copying bits but cannot certify preservation through that transaction.
 
+## Two automatic constituent Stories
+
+Every Chronicle starts with two reserved Story identifiers and tokens. The Chronicler and its readers know both bindings and their schemas before the first transaction. Neither Story needs an initial entry.
+
+- `StoryDefinitions` records each new application Story's full TextTrail and Code token. The trail is packed directly so reading its definition never depends on the token being defined.
+- `MediaResourceHistory` records the lifecycle decisions that determine which media Charlie must preserve.
+
+Applications cannot reassign either reserved identifier or token. A reader starts with these two bindings and replays StoryDefinitions in order to recover the application mappings.
+
 ## Story identifiers and tokens
 
 Alice declares pairs of a `TextTrail` and a short `Code` through the Chronicler. She can declare several before the first application transaction and add more as new Stories appear. Each Chronicle has its own mapping. A token identifies a Story within that Chronicle. It says nothing about the schema of the scribbles.
@@ -58,12 +67,12 @@ public Code Scribble { get; set; } = default!;
 
 [RegisterTokenizer](../src/Core/PiedPiper.cs) registers a [tokenized PackRat](../src/Core/PackRats/TokenizedModelPackRat.cs) under the same identifier. It packs the token using CodePackRat. The second field independently packs the scribble Code. Keep each Chronicle's table isolated even when one process opens several Chronicles.
 
-- Use [Tokenizer<TextTrail>](../src/Core/Tokenizer.cs) with an explicit comparer over the ordered [segments](../src/Core/TextTrail.cs). Use ordinal string comparison and matching hashes so independently constructed instances of the same path resolve identically.
+- Use `TextTrail` value equality for token lookups. Compare ordered segments using ordinal string equality. The Core fix is tracked in [#125](https://github.com/BigRedProf/data/issues/125).
 - The Chronicler checks every StoryId when adding an entry. Throw for an unknown trail before appending any of the transaction. Never allocate a token implicitly on a lookup miss.
 - Keep definitions one-to-one and permanent. Reject conflicts in either direction. Use `DefineToken` and never reassign an existing binding.
 - Make definitions recoverable from the history before first use. A definition must be readable without resolving the very token it introduces. A reader starting at a bookmark can rebuild the mapping by replay or load a verified snapshot for that boundary. Never depend on the author's live tokenizer or on later history.
 
-Test recovery with an empty tokenizer, an initial declaration and a later addition. Resolve a fresh instance of each trail. Verify that a second Chronicle can use the same token for a different trail, and that an unknown StoryId leaves the committed position unchanged.
+Test recovery with only the two reserved bindings, an initial declaration and a later addition. Resolve a fresh instance of each trail. Verify that a second Chronicle can use the same token for a different trail, and that an unknown StoryId leaves the committed position unchanged.
 
 ## Media lifecycle
 
@@ -105,7 +114,7 @@ After recovery the application should find 13 requests and verify all three atta
 
 ## Decisions still open
 
-- How will v1 encode token definitions and identify the designated media resource history Story during replay?
+- Which exact token values and TextTrails will v1 reserve, and how will it encode definition entries?
 - Which application policy decides when to issue Destroy for an abandoned recording?
 - How will managed copies obtain current destruction decisions and report completion after reconnecting?
 - How will a bookmark bind history, interpretation and any required decoder context?
