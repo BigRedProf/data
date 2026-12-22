@@ -1,12 +1,14 @@
 # Chronicle v1
 
-Design draft for [#116](https://github.com/BigRedProf/data/issues/116). Read [Fundamentals](fundamentals.md) first. This proposal defines behavior. The transaction encoding, Story APIs and Library organization remain open.
+Design draft for [#116](https://github.com/BigRedProf/data/issues/116). Read [Fundamentals](fundamentals.md) first. This proposal defines behavior. Details of the transaction encoding, Story APIs and Library organization remain open.
 
-A **Chronicle** is a Story of transactions together with the media resources its history requires. The Chronicle Story records what happened. The [Vault](vault-v1.md) holds Codes that the Story can identify but cannot reproduce. The same Chronicle may have several copies with different coverage.
+**A Chronicle is a Story of Stories and their associated media resources. A single authoritative writer establishes a common chronology across all constituent Stories by recording atomic transactions.**
+
+The Chronicle Story is the immutable record of those transactions. Each append preserves every earlier transaction and its position. Copies of a Chronicle can differ in how much history and media they hold.
 
 ## Who can write?
 
-**A Chronicle has one authoritative writer at a time.** It may be idle with no active writer. Many people can contribute observations. One authority decides which transactions enter the history and in what order. There is no implied ordering between Chronicles.
+**A Chronicle has one authoritative writer at a time.** It may be idle with no active writer. Many people can contribute observations. One authority decides which transactions enter the history and in what order. Ordering and atomicity apply within one Chronicle. An application may use consensus to choose the order of submissions from several Stories or Chronicles. The resulting Chronicle has one authoritative order. Its source histories retain their own orders.
 
 Alice and Bob can chronicle the same football game. Bob sends observations to Alice. Alice commits a single transaction recording a touchdown, six points and a reference to a recorded video. A reader sees all of that transaction or waits. The video transfer itself can happen earlier.
 
@@ -16,13 +18,35 @@ A follower writes copied bits to its own replica. That permission conveys no aut
 
 Each committed transaction is one atomic scribble in the authoritative Story. The writer validates against the history it has seen and conditionally appends at that boundary. Reconcile an uncertain result before retrying. Application rules determine whether the touchdown counts.
 
-The scoring and play-by-play Stories can be read by selecting events in transaction order and preserving their order within each transaction. A projector can store either Story in Love Library, update a scoreboard or answer a question directly from replay. A projection that reports progress through a transaction must have processed all its relevant effects. Independent projections can lag by different amounts.
+A transaction contains an ordered sequence of one or more entries. Each names a constituent Story and carries the Code for one scribble. In the proposed model an entry has two fields, `TextTrail StoryId` and `Code Scribble`. The writer can address the same Story more than once.
 
-A constituent Story is meaningful even if nobody has materialized it. A projection is disposable only when its inputs and interpretation survive. Replaying the scoring events cannot recreate the video.
+Suppose Alice commits transaction 147. The last column shows what participants understand after unpacking each Code.
+
+| Entry | Constituent Story | Meaning |
+| --- | --- | --- |
+| 0 | Play-by-play | Touchdown pass completed |
+| 1 | Scoring | Six points awarded |
+| 2 | Commentary | First observation |
+| 3 | Commentary | Second observation |
+| 4 | Media resource history | Video resource created from a verified recording |
+
+To tell a constituent Story, select its entries in transaction order and preserve their order within each transaction. Both observations enter the Commentary Story together. Its contents are authoritative even if no one stores a separate copy in Love Library.
+
+An application can also write every business event to a single Story and derive other Stories later. A projector might derive a Story of freshman touchdowns by applying eligibility rules to the play-by-play. Rebuilding that Story requires both the history and those rules.
+
+A bookmark through transaction 147 defines a consistent point across every constituent Story, including one whose last entry was in transaction 120. Independent projections can lag. A projection may report progress through 147 only after processing all relevant effects through that transaction.
+
+## Reading an entry
+
+Participants agree on the schema for their scribbles. The Chronicle requires no schema declaration per constituent Story. Alice uses the agreed PackRat to produce a Code. The transaction packs that Code with [CodePackRat](../src/Core/Internal/PackRats/CodePackRat.cs), which writes the bit length followed by exactly those bits. An application can still choose the Datum schema when it wants explicit schema identifiers inside its payloads.
+
+Tokenize Story identifiers in v1 so long names need not recur in every entry. A reader must be able to resolve each token at its point of use during recovery. A verified prefix must remain interpretable without consulting later transactions or the original writer's live state. The exact token encoding and placement of the mapping remain open.
+
+Charlie knows the transaction format, the designated media resource history Story and its schema. He resolves each Story identifier and uses the Code length to skip unrelated payloads. He can therefore verify media obligations without a football PackRat. If he cannot resolve a token or interpret a required media decision, he can continue copying bits but cannot certify preservation through that transaction.
 
 ## Media lifecycle
 
-The Chronicle records lifecycle decisions. A resource has an identity distinct from the Multihash of its content. Several resources can use the same Code.
+The writer records lifecycle decisions in the designated media resource history Story. The [Vault](vault-v1.md) design describes one way to store the referenced Codes. A resource has an identity distinct from the Multihash of its content. Several resources can use the same Code.
 
 | Decision | Effect |
 | --- | --- |
@@ -56,7 +80,7 @@ After recovery the application should find 13 requests and verify all three atta
 
 ## Decisions still open
 
-- How will a standard reader find media decisions and skip unfamiliar application payloads?
+- How will v1 encode token definitions and identify the designated media resource history Story during replay?
 - Which planned or recorded resources require preservation before creation, and when may abandoned recordings expire?
 - How will managed copies obtain current destruction decisions and report completion after reconnecting?
 - How will a bookmark bind history, interpretation and any required decoder context?
