@@ -1,7 +1,7 @@
 # Durable append-only logs for BigRedProf.Data
 
 **Design proposal · v1 · December 19, 2026**  
-**Status** — Draft for architecture review. Proposed package `BigRedProf.Data.Log`, alongside `BigRedProf.Data.Tape`.
+**Status** — Draft for architecture review. Start with an internal implementation. Consider a public API or separate NuGet package only if experience shows a use for it independently of Stories and Chronicles.
 
 ## The decision
 
