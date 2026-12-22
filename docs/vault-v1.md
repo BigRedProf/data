@@ -1,7 +1,7 @@
 # Vaults for BigRedProf.Data
 
 **Design proposal · v1 · December 20, 2026**  
-**Status** — Agreed design for architecture review. Companion to [Durable append-only logs](durable-log-v1.md). Proposed package `BigRedProf.Data.Vault`.
+**Status** — Agreed design for architecture review. Companion to [Durable append-only logs](durable-log-v1.md). Start with an internal implementation. Consider a public API or separate NuGet package only if experience shows a use for it independently of Stories and Chronicles.
 
 ## The decision
 
