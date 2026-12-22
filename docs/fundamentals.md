@@ -1,25 +1,20 @@
-# Meaning in fixed and growing sequences of bits
+# From bits to Stories
 
-Design draft for [#115](https://github.com/BigRedProf/data/issues/115). This extends the [accepted Datum ontology](ontology-draft-datum.md). BitRay and the Story model below are proposed vocabulary. They imply no package rename or change to stored data.
+Design draft for [#115](https://github.com/BigRedProf/data/issues/115). This extends the [accepted Datum ontology](ontology-draft-datum.md).
 
 Alice writes a single bit, `1`. Bob reads it as true. They agreed on the Boolean schema yesterday. That agreement is enough to make the bit a datum today.
 
 **The agreement that gives bits meaning can travel separately from the bits.** The same principle holds when Alice keeps writing.
 
-| | Fixed | Growing |
-| --- | --- | --- |
-| Bits alone | Code | BitRay |
-| Bits under an agreed interpretation | Datum | Story |
-
 A **bit** has one of two states. A **Code** is a finite sequence of bits, possibly empty. A **schema** gives Codes meaning. A **datum** is a Code together with its schema. A schema identifier names the agreement. A reader still needs access to the agreement to use it.
 
-A **BitRay** starts at a fixed origin and grows by appending bits. Each finite prefix is a Code. A [durable Log](durable-log-v1.md) can store a BitRay.
+A **Story** is an append-only sequence of data. A **scribble** is one occurrence of a datum in a Story. If Alice records true five times, Bob reads five scribbles. Appending a sixth leaves the first five unchanged.
 
-A **Story** is a BitRay interpreted under an agreement that tells readers how to recognize successive data. A **scribble** is one occurrence of a datum in that sequence. Two identical observations at different positions count as two scribbles.
+A Story can live entirely in memory. When Alice needs to recover it after a restart, she chooses storage that provides that guarantee.
 
 ## What Alice actually writes
 
-Suppose Alice records 1,000 Boolean observations. Each row gives her a different agreement with Bob.
+Suppose Alice records 1,000 Boolean observations. In the proposed API, Alice supplies a schema identifier when she obtains an `IScribe<T>`. Bob does the same when he obtains an `IStoryteller<T>`. The identifier selects the PackRat that packs or unpacks each scribble. Alice and Bob can agree on any of these three representations.
 
 | Agreement | What each scribble carries | What Bob already knows |
 | --- | --- | --- |
@@ -27,15 +22,11 @@ Suppose Alice records 1,000 Boolean observations. Each row gives her a different
 | CodePackRat | A length and the Code | How to separate Codes. Reading their contents as Booleans takes a further agreement |
 | DatumPackRat | A schema identifier, Code length and Code | How to read the outer representation and resolve the identifier |
 
-The first Story takes 1,000 payload bits. It contains 1,000 Boolean data even if neither participant constructs a .NET `Datum`. The second preserves the boundaries of arbitrary Codes. The third lets Alice vary the inner schema. Even there, Bob knows the outer schema in advance.
+With `BooleanPackRat`, 1,000 scribbles occupy exactly 1,000 bits. Alice and Bob already know the schema and the width of each observation. Neither needs to construct a .NET `Datum` or write a schema identifier or length alongside each bit.
 
-The schema can come from a field, a Story definition, a prior agreement or an explicit identifier. A runtime type alone need not identify the encoding. A typed scribe would need an agreed encoding as well as a type.
+Code and Datum are also ordinary schema choices. With `CodePackRat`, Bob can recover the individual Codes even before he knows what they represent. With `DatumPackRat`, Alice can mix observations of different kinds. Bob still knows the outer schema in advance.
 
-## Where does a scribble end?
-
-Knowing how to interpret one complete Code may tell Bob too little to read a sequence. Suppose both `0` and `00` are valid Codes. The bits `00` could represent one occurrence or two. The Story agreement must resolve that ambiguity and let Bob recognize complete scribbles without waiting for the Story to end.
-
-A fixed width, a self-delimiting encoding or explicit framing can supply boundaries. An empty Code is legitimate. Repeating it leaves the bits unchanged, so a Story must record occurrence information somewhere, for example with a tag per event. In a Story whose bits alone carry the sequence, every complete scribble must advance the bit position.
+The PackRat must let Bob recognize each complete scribble as the bits arrive. A fixed width works for Booleans. A length can delimit variable-sized Codes and distinguish an empty Code from no scribble at all.
 
 ## Two readers of one history
 
@@ -52,6 +43,6 @@ A bit offset identifies a position within a particular history. Starting interpr
 
 ## What must survive?
 
-Charlie can preserve a BitRay without learning its schema. Future readers need the interpretation too. Preserve the schema and its version or an enduring way to recover them. Repeating a schema identifier in every scribble cannot by itself keep that knowledge alive.
+Charlie can copy the bits of a Story without knowing which PackRat Bob uses. Future readers need the interpretation too. Preserve the schema and its version or an enduring way to recover them. Repeating a schema identifier in every scribble cannot by itself keep that knowledge alive.
 
 A [Chronicle](chronicle-v1.md) adds one more obligation. Its Story can identify media whose bits must also survive.
