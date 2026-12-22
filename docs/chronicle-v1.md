@@ -42,14 +42,20 @@ Participants agree on the schema for their scribbles. The Chronicle requires no 
 
 Charlie knows the transaction format, the designated media resource history Story and its schema. He resolves each Story identifier and uses the Code length to skip unrelated payloads. He can therefore verify media obligations without a football PackRat. If he cannot resolve a token or interpret a required media decision, he can continue copying bits but cannot certify preservation through that transaction.
 
-## Two automatic constituent Stories
+## The Genesis Transaction
 
-Every Chronicle starts with two reserved Story identifiers and tokens. The Chronicler and its readers know both bindings and their schemas before the first transaction. Neither Story needs an initial entry.
+Every Chronicle has two automatic constituent Stories. The protocol reserves both TextTrail identifiers and defines their schemas. Only one token is universal.
 
-- `StoryDefinitions` records each new application Story's full TextTrail and Code token. The trail is packed directly so reading its definition never depends on the token being defined.
-- `MediaResourceHistory` records the lifecycle decisions that determine which media Charlie must preserve.
+| Story | Token | Purpose |
+| --- | --- | --- |
+| `StoryDefinitions` | One fixed 8-bit Code | Record each new Story's full TextTrail and Code token |
+| `MediaResourceHistory` | Chosen for this Chronicle | Record the lifecycle decisions that determine which media Charlie must preserve |
 
-Applications cannot reassign either reserved identifier or token. A reader starts with these two bindings and replays StoryDefinitions in order to recover the application mappings.
+The Chronicler and every reader begin with just the `StoryDefinitions` binding. A definition packs the new Story's TextTrail directly. The reader can therefore decode a definition before it knows the new token.
+
+When Alice creates a Chronicle, the Chronicler automatically commits its first transaction, the **Genesis Transaction**. Every entry goes to `StoryDefinitions`. The first defines the token for `MediaResourceHistory`, even if Alice never records media. Alice can include initial application Story definitions after it or add them in later transactions.
+
+Genesis uses the ordinary transaction encoding and commit rules. Creation succeeds only once the entire transaction commits. A follower that receives a partial Genesis Transaction waits for the rest before installing any new bindings. A reader rejects a complete first transaction that omits the required definition or contains conflicting bindings.
 
 ## Story identifiers and tokens
 
@@ -72,7 +78,7 @@ public Code Scribble { get; set; } = default!;
 - Keep definitions one-to-one and permanent. Reject conflicts in either direction. Use `DefineToken` and never reassign an existing binding.
 - Make definitions recoverable from the history before first use. A definition must be readable without resolving the very token it introduces. A reader starting at a bookmark can rebuild the mapping by replay or load a verified snapshot for that boundary. Never depend on the author's live tokenizer or on later history.
 
-Test recovery with only the two reserved bindings, an initial declaration and a later addition. Resolve a fresh instance of each trail. Verify that a second Chronicle can use the same token for a different trail, and that an unknown StoryId leaves the committed position unchanged.
+Test recovery starting with only the universal binding. Replay Genesis with and without initial application definitions, then replay a later addition. Test a copy interrupted inside Genesis and a complete transaction missing the required first definition. Resolve a fresh instance of each trail. Verify that a second Chronicle can use the same token for a different trail, and that an unknown StoryId leaves the committed position unchanged.
 
 ## Media lifecycle
 
@@ -114,7 +120,7 @@ After recovery the application should find 13 requests and verify all three atta
 
 ## Decisions still open
 
-- Which exact token values and TextTrails will v1 reserve, and how will it encode definition entries?
+- Which 8-bit value will identify `StoryDefinitions`, what are the exact segments of the two reserved TextTrails, and how will v1 encode definition entries?
 - Which application policy decides when to issue Destroy for an abandoned recording?
 - How will managed copies obtain current destruction decisions and report completion after reconnecting?
 - How will a bookmark bind history, interpretation and any required decoder context?
