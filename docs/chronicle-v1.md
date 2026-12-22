@@ -40,9 +40,30 @@ A bookmark through transaction 147 defines a consistent point across every const
 
 Participants agree on the schema for their scribbles. The Chronicle requires no schema declaration per constituent Story. Alice uses the agreed PackRat to produce a Code. The transaction packs that Code with [CodePackRat](../src/Core/Internal/PackRats/CodePackRat.cs), which writes the bit length followed by exactly those bits. An application can still choose the Datum schema when it wants explicit schema identifiers inside its payloads.
 
-Tokenize Story identifiers in v1 so long names need not recur in every entry. A reader must be able to resolve each token at its point of use during recovery. A verified prefix must remain interpretable without consulting later transactions or the original writer's live state. The exact token encoding and placement of the mapping remain open.
-
 Charlie knows the transaction format, the designated media resource history Story and its schema. He resolves each Story identifier and uses the Code length to skip unrelated payloads. He can therefore verify media obligations without a football PackRat. If he cannot resolve a token or interpret a required media decision, he can continue copying bits but cannot certify preservation through that transaction.
+
+## Story identifiers and tokens
+
+Alice declares pairs of a `TextTrail` and a short `Code` through the Chronicler. She can declare several before the first application transaction and add more as new Stories appear. Each Chronicle has its own mapping. A token identifies a Story within that Chronicle. It says nothing about the schema of the scribbles.
+
+Keep `StoryId` typed as `TextTrail` and use the tokenizer identifier on its field. This sketch uses proposed Chronicle names and the existing Data packing convention.
+
+```csharp
+[PackField(1, ChronicleTokenizerId.Story)]
+public TextTrail StoryId { get; set; } = default!;
+
+[PackField(2, CoreSchema.Code)]
+public Code Scribble { get; set; } = default!;
+```
+
+[RegisterTokenizer](../src/Core/PiedPiper.cs) registers a [tokenized PackRat](../src/Core/PackRats/TokenizedModelPackRat.cs) under the same identifier. It packs the token using CodePackRat. The second field independently packs the scribble Code. Keep each Chronicle's table isolated even when one process opens several Chronicles.
+
+- Use [Tokenizer<TextTrail>](../src/Core/Tokenizer.cs) with an explicit comparer over the ordered [segments](../src/Core/TextTrail.cs). Use ordinal string comparison and matching hashes so independently constructed instances of the same path resolve identically.
+- The Chronicler checks every StoryId when adding an entry. Throw for an unknown trail before appending any of the transaction. Never allocate a token implicitly on a lookup miss.
+- Keep definitions one-to-one and permanent. Reject conflicts in either direction. Use `DefineToken` and never reassign an existing binding.
+- Make definitions recoverable from the history before first use. A definition must be readable without resolving the very token it introduces. A reader starting at a bookmark can rebuild the mapping by replay or load a verified snapshot for that boundary. Never depend on the author's live tokenizer or on later history.
+
+Test recovery with an empty tokenizer, an initial declaration and a later addition. Resolve a fresh instance of each trail. Verify that a second Chronicle can use the same token for a different trail, and that an unknown StoryId leaves the committed position unchanged.
 
 ## Media lifecycle
 
@@ -55,6 +76,10 @@ The writer records lifecycle decisions in the designated media resource history 
 | Create | Commit the resource for use, potentially alongside other business events. |
 | Delete | Remove it from ordinary use while retaining its recoverable content. |
 | Destroy | End the resource's retention claim and record the applicable removal obligation. |
+
+**Preservation begins when Record commits and continues until Destroy.** Plan alone creates no obligation to copy the Code. Charlie must preserve a recorded upload even if Alice has yet to create the application item. Delete leaves that obligation intact. An abandoned recording needs an explicit Destroy decision before its claim can be released. Other resources may still require the same Code.
+
+For example, back up a verified home movie after Record and before Create. Restore it in isolation and verify that Alice can finish creating the item without uploading the movie again.
 
 A deposit can succeed before its recording transaction commits. An inventory scan alone cannot distinguish an orphan from an in-flight deposit. Coordinate cleanup with the writer and pending work. Check every remaining claim before removing a shared Code. Prefer separate Vaults for incompatible retention policies.
 
@@ -81,7 +106,7 @@ After recovery the application should find 13 requests and verify all three atta
 ## Decisions still open
 
 - How will v1 encode token definitions and identify the designated media resource history Story during replay?
-- Which planned or recorded resources require preservation before creation, and when may abandoned recordings expire?
+- Which application policy decides when to issue Destroy for an abandoned recording?
 - How will managed copies obtain current destruction decisions and report completion after reconnecting?
 - How will a bookmark bind history, interpretation and any required decoder context?
 
