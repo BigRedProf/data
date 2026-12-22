@@ -98,7 +98,7 @@ For example, back up a verified home movie after Record and before Create. Resto
 
 A deposit can succeed before its recording transaction commits. An inventory scan alone cannot distinguish an orphan from an in-flight deposit. Coordinate cleanup with the writer and pending work. Check every remaining claim before removing a shared Code. Prefer separate Vaults for incompatible retention policies.
 
-The destruction event remains in the immutable history. It authorizes cleanup and cannot prove that every copy has been cleaned. Track outstanding removals, including offline copies. Keep content that must later disappear out of the immutable transaction payload.
+The destruction event remains in the immutable history. It authorizes cleanup and cannot prove that every copy has been cleaned. Report known outstanding removals. Coordinating acknowledgments across offline copies is v2 work. Keep content that must later disappear out of the immutable transaction payload.
 
 ## What Charlie can promise
 
@@ -107,10 +107,20 @@ Charlie can copy arbitrary bit ranges. To claim preservation through bookmark B,
 1. Identify the Chronicle and establish B at a complete transaction boundary in its authoritative history.
 2. Verify the destination prefix through B against the source or trusted evidence. A durable tail beyond B may end mid-scribble.
 3. Replay lifecycle decisions through B or use a validated projection. Reconcile later destruction decisions that still govern restoration. Record how current that information is.
-4. Verify each required Code by content and exact bit length. Report missing or damaged Codes separately from outstanding removals. If destruction information is stale or unknown, withhold a current clearance for restore.
+4. Verify each required Code by content and exact bit length. Report missing or damaged Codes separately from outstanding removals. Flag stale or unknown destruction information explicitly. The application or operator decides whether to proceed under uncertainty. Known destruction decisions still apply.
 5. Check that the decoding rules remain available. Apply the application's independent-copy policy and rehearse recovery in isolation before claiming recoverability.
 
 A bookmark locates history. A preservation report says what was verified, where and through which boundary. Restore must recheck applicable removals before exposing data. A complete copy through transaction 400 may no longer reproduce a video available at transaction 200.
+
+## Preservation and managed archives
+
+An application can manage its own backups. Given a Chronicle and a destination, it should be able to copy or follow history, resume interrupted transfers, monitor progress, verify required media and restore in isolation without registering with a central catalog.
+
+For Digihouse v1, [managed backup](https://github.com/BigRedProf/data/issues/126) adds an inventory. Give each managed copy a stable identity distinct from the Chronicle identity. Record its location, role, verified coverage, integrity checks and restore rehearsals. Keep operational records outside the application Chronicle.
+
+Preservation and destruction reconciliation advance independently. An archive may preserve history through bookmark B while applying later destruction decisions through bookmark D. For example, a copy through transaction 400 can honor a destruction at 500 without importing later application state. Keep evidence of the decision. A missing Code alone cannot tell Charlie whether it was lost or intentionally removed.
+
+V1 applies known decisions and reports uncertainty. [V2](https://github.com/BigRedProf/data/issues/127) coordinates reconciliation across managed copies, including per-copy acknowledgments through D and reporting on offline copies.
 
 ## A disconnected author
 
@@ -122,7 +132,6 @@ After recovery the application should find 13 requests and verify all three atta
 
 - Which 8-bit value will identify `StoryDefinitions`, what are the exact segments of the two reserved TextTrails, and how will v1 encode definition entries?
 - Which application policy decides when to issue Destroy for an abandoned recording?
-- How will managed copies obtain current destruction decisions and report completion after reconnecting?
 - How will a bookmark bind history, interpretation and any required decoder context?
 
 Exercise these decisions in the [recovery rehearsal](https://github.com/BigRedProf/data/issues/120). No Library layout or distributed election mechanism is assumed.
