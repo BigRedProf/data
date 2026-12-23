@@ -72,12 +72,10 @@ Resolve the schema with [IPiedPiper.GetPackRat&lt;T&gt;](../src/Core/IPiedPiper.
 
 Alice opens and disposes the authorized writer. The Scribe borrows it. The Log checks writer authority on every append. Neither Story nor Scribe handles writer tokens or needs disposal. Bob disposes each Storyteller, which owns its independent Log reader and any decoding buffers. Keep borrowed services alive throughout use. Callers serialize operations on an individual handle. Independent handles may share services that support concurrent use.
 
-Two details need reconciliation in [#118](https://github.com/BigRedProf/data/issues/118) before implementation. The current Log sketch exposes neither a writer's origin nor an integrity service on `ILog`. To preserve the two-argument constructor, we propose the following bindings.
+The [Log consumer surface](durable-log-v1.md#api) supplies both bindings for the two-argument Story constructor.
 
-- Expose the opening Log handle on `ILogWriter`. Reject a writer opened by a different handle in `GetScribe` before any write. Comparing logical IDs alone could accept the wrong replica. Alice can always open the writer through the same handle she passed to Story.
-- Expose the replica's bound `ILogIntegrity` through `ILog`. Delegate bookmark calculation at the Storyteller's public position to that service. This keeps checksum calculation out of Story.
-
-These are proposed Log changes for review. They do not require an `IStory`, a Story provider or a second persistent identity.
+- In `GetScribe`, require `ReferenceEquals(writer.Log, log)` before any write. Two replicas can share a Log ID and have different writing authority.
+- For a Log-backed Storyteller, delegate to `log.Integrity.GetBookmarkAsync(BitOffset, ct)` at the delivered position. Read-ahead cannot advance this bookmark. A [virtual constituent Story](chronicle-v1.md#reading-a-constituent-story) instead bookmarks its logical payload prefix. Its bit offset cannot be used against the underlying Chronicle Log.
 
 ## Scribbling
 
