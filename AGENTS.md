@@ -122,6 +122,15 @@ orchestration.
 
 ---
 
+## Expedition feedback
+
+While implementing [Data v1](https://github.com/BigRedProf/data/issues/114)
+or trying it in Digihouse or Brain, capture awkward APIs, workarounds and
+design ideas in the [suggestion box](https://github.com/BigRedProf/data/issues/130).
+Include a small example and a link to the task or test. If you cannot post,
+include the observation in your handoff. Continue when safe. Flag blockers and
+risks to correctness or stored data on the owning task immediately.
+
 ## The MIKE Issue Dispatcher
 
 A scheduled worker on Russell's machine MIKE picks up issues in this repository
