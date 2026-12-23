@@ -164,11 +164,28 @@ The wrapper can adapt a small Code to a stream and retrieve into a bounded in-me
 
 **Copy a Vault.** Enumerate the source, retrieve each Code, deposit it with the expected multihash and verify the destination. Use bounded streaming or temporary storage. Include an existing destination Code in the verification plan even if no transfer was needed. For a changing source, report what was checked and what remains unresolved. A single pass cannot certify a snapshot or authorize removal of extra destination Codes.
 
-**Preserve a Chronicle through bookmark B.** Preserve and verify the Log through the complete replay boundary for B. Let the Chronicle determine the required Codes and applicable destruction decisions, including later decisions that still govern restoration. Verify those Codes in the destination and reconcile required removals across managed copies. Enumeration is unnecessary when the Chronicle supplies the full set.
+**Preserve a Chronicle through bookmark B.** Preserve and verify the Log through the complete replay boundary for B. Let the Chronicle determine the required Codes and applicable destruction decisions, including later decisions that still govern restoration. Verify those Codes in the destination. Apply known removals locally and report outstanding or unknown removals elsewhere. Coordinating per-copy acknowledgments is [v2 work](https://github.com/BigRedProf/data/issues/127). Enumeration is unnecessary when the Chronicle supplies the full set.
 
 Suppose a Vault contains a retained photograph A, a completed deposit B whose Chronicle reference never committed, and a destroyed video C awaiting physical cleanup. A physical pass might discover all three. Preservation requires A, can omit B and must enforce the applicable destruction of C. Charlie must coordinate copying with retention policy before moving data.
 
-The Chronicle owns planning, creation, deletion, destruction authorization and shared references. A crash after deposit but before recording the reference can leave an unreferenced Code. Enumeration can find candidates for cleanup. Absence from one catalog scan alone never establishes that an in-flight or shared Code is safe to destroy.
+### From a recording to a preservation report
+
+The [Chronicle media history](chronicle-v1.md#media-lifecycle) identifies each resource separately from the multihash of its Code. The Vault never interprets StoryIds, resource states or Chronicle bookmarks.
+
+| Last committed decision through B | What Charlie must do |
+| --- | --- |
+| Plan only | No content obligation yet. A completed deposit may still be awaiting Record. |
+| Record | Preserve the verified Code even when the application has not created its item. |
+| Create or Delete | Continue preserving the Code. Delete changes ordinary application access. |
+| Destroy | Release this resource’s claim. Enforce removal where no remaining claim requires the Code. |
+
+For example, record a home movie, then capture B before Create. Copy and verify the movie. Restore in isolation and finish Create without another upload. If a later Destroy through D governs that restore, suppress the destroyed resource even though B predates D. A surviving resource with the same multihash still needs the bits. Track preservation through B and the freshness of destruction information through D separately.
+
+The recording path deposits the Code, verifies it and commits Record. Coordinate pending deposits, Record, and cleanup so removal cannot slip between verification and commit. Recheck remaining claims under that coordination before calling `Destroy`. A provider’s atomic removal cannot answer whether a resource still needs the bits.
+
+To certify a destination, Charlie verifies its content against each required multihash over the exact logical bit length. Check previously present content too. Report absence, mismatch, failed verification attempts and pending removals separately. A successful existence check alone cannot establish preservation.
+
+The Chronicle owns planning, recording, creation, deletion, destruction authorization and shared references. A crash after deposit but before recording the reference can leave an unreferenced Code. Enumeration can find candidates for cleanup. Absence from one catalog scan alone never establishes that an in-flight or shared Code is safe to destroy.
 
 ## 8. Conformance and release checks
 
@@ -189,5 +206,10 @@ Run the same behavioral suite against each provider through independent clients.
 | V11 | Damage stored data while keeping the entry. Inject missing data and transport errors separately. | Common verification never accepts damaged data. Missing or unavailable storage is distinguishable from a completed mismatch. |
 | V12 | Mutate a multi-page listing. Inject duplicate IDs and a page failure. | Continuous members appear on successful passes. Staged Codes never appear. Failure cannot look like exhaustion. |
 | V13 | Copy between providers with different layouts, then preserve a Chronicle using only its required IDs | Matching IDs and exact bits across providers. Report missing required Codes and unresolved destruction separately. |
+| V14 | Deposit, interrupt before Record, then resume Record while cleanup runs | No premature removal. Once Record commits, the verified Code is required even before Create. |
+| V15 | Record two resources sharing X. Delete one, destroy it, then destroy the other | Retain X until the final claim ends. Restore through an earlier B honors later applicable removals. |
+| V16 | Restore with one offline backup and a known later Destroy | Apply the known decision locally. Report the offline copy as unresolved. Never claim fleet-wide completion. |
+
+V13–V16 exercise the [Chronicle](https://github.com/BigRedProf/data/issues/123) and [recovery rehearsal](https://github.com/BigRedProf/data/issues/120) above the provider. Use the [managed inventory](https://github.com/BigRedProf/data/issues/126) for the offline-copy case.
 
 Before release, record each provider's failure model and test evidence, review the Core fixtures, and demonstrate recovery after lost replies and interrupted cleanup. The tests above are acceptance criteria for future implementations.
