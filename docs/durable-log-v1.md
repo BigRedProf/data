@@ -9,7 +9,17 @@ Give Stories a durable sequence of bits. Alice can append a complete change atom
 
 **The central promise** — Once a reader can see the end of an append, or a writer receives success, recovery of that replica must preserve the entire prefix through that point under the declared failure model. A single append is never partially visible at the committed tail.
 
-A reader can still *request* half an append. An application must frame its own data. A replica can stop halfway through a scribble, so Stories must establish the last complete replayable boundary before resuming authoritative work.
+A reader can still *request* half an append. The agreed schema determines scribble boundaries. Append boundaries are not part of the identity of a Log’s contents. A provider may retain them locally. A replica can stop halfway through a scribble, so Stories must establish the last complete replayable boundary before resuming authoritative work.
+
+### How the layers fit together
+
+| Layer | Decision or guarantee |
+| --- | --- |
+| [Chronicle](chronicle-v1.md) | Dana supplies a Draft and optionally the Chronicle bookmark of the state she evaluated. Alice serializes publication, checks any condition against the authoritative history and validates Chronicle rules. |
+| [Story](story-v1.md) | Alice uses the conditional Scribe overload with her accounted-for end offset even when Dana omitted a bookmark. The Scribe packs one transaction directly. A standalone Story can also use unconditional scribbling. |
+| Log | The writer binds the writer ID (called the writer token here). The provider enforces the token, session and expected bit offset. Readers see only committed bits. It needs no transaction schema, token table or media catalog. |
+
+V1 Alice awaits one durable append before issuing the next. A provider can serialize admission and commit together. The outstanding reservations and group commits in §3 describe options for Log callers that pipeline operations. They impose no pending application state on Alice. If the response is lost, stop dependent publication and reconcile against the recovered history before retrying.
 
 ### Review map
 
@@ -180,6 +190,12 @@ Each reader owns an absolute position. Read up to the requested maximum of curre
 
 A dormant log has no end signal. Closing the writer leaves followers waiting. A bounded copy stops exactly at its target offset, even if the source grows. Cancellation, destruction and loss of the replica are distinct from an ordinary empty read. A waiter must be interruptible. Slow readers cannot require writer acknowledgments or indefinite retention of private buffers.
 
+### Interrupted copy example
+
+Two scribbles occupy three and six bits. Charlie commits five bits to a follower before interruption. Verify the destination through bit 5 against the source, then copy from 5 using the destination writer and expected offset 5. Bob has delivered only the first scribble. His Story bookmark remains at 3. He keeps the two buffered bits or reopens at 3 with the correct decoder context. Once all nine bits arrive he can tell the second scribble exactly once on that cursor.
+
+Even a verified boundary at 9 proves neither that every acknowledged write arrived nor that the source writer has been excluded. Before promotion, also check [Chronicle recovery obligations](chronicle-v1.md#what-charlie-can-promise), including required media and later destruction decisions.
+
 ### Copy, resume or start a new history
 
 | Operation | Identity and procedure |
@@ -215,6 +231,7 @@ Target the same baseline as [BigRedProf.Data.Core](https://github.com/BigRedProf
 public interface ILog
 {
 	LogDefinition Definition { get; }
+	ILogIntegrity Integrity { get; }
 
 	ValueTask<long> GetCommittedBitLengthAsync(CancellationToken ct = default);
 	ValueTask<ILogReader> OpenReaderAsync(long bitOffset, CancellationToken ct = default);
@@ -223,6 +240,8 @@ public interface ILog
 
 public interface ILogWriter : IAsyncDisposable
 {
+	ILog Log { get; }
+
 	ValueTask<long> AppendAsync(Code content, CancellationToken ct = default);
 	ValueTask<long> AppendAsync(long expectedBitOffset, Code content, CancellationToken ct = default);
 }
@@ -243,14 +262,14 @@ public interface ILogIntegrity
 }
 ```
 
-Bind the integrity service to one replica. A request for a sealed segment must obtain verified evidence, calculate missing evidence or fail explicitly. Operators can inspect the stored metadata separately. Verification succeeds only on a match. A short replica and a mismatch have different meanings.
+`ILogWriter.Log` returns the exact opening handle. `Story.GetScribe` rejects a writer from any other handle before writing, even if both definitions match. `ILog.Integrity` is bound to that handle’s replica. Use it to bookmark the Storyteller’s delivered position, which can lag its buffered reads. A request for a sealed segment must obtain verified evidence, calculate missing evidence or fail explicitly. Operators can inspect the stored metadata separately. Verification succeeds only on a match. A short replica and a mismatch have different meanings.
 
-The writer can be shared by command handlers. A higher-level librarian may wrap acquisition as a checkout and control who receives a grant. Its unconditional overload obtains the reserved tail inside the admission operation. The reader has a single cursor owner. Open at any committed position including the end. Reject positions beyond it. Require a positive read maximum. Advance only by bits returned. Do not change position on a failed read or a wait.
+Direct Log clients can share a writer. Within a Chronicle, Dana submits Drafts to Alice and only Alice uses the authoritative writer. A higher-level librarian may wrap acquisition as a checkout and control who receives a grant. Its unconditional overload obtains the reserved tail inside the admission operation. The reader has a single cursor owner. Open at any committed position including the end. Reject positions beyond it. Require a positive read maximum. Advance only by bits returned. Do not change position on a failed read or a wait.
 
 ### Usage
 
 ```csharp
-// A single acquired writer can serve multiple command handlers.
+// Direct Log example outside a Chronicle.
 await using ILogWriter writer = await log.OpenWriterAsync(grant, ct);
 
 // Use when intervening writes cannot invalidate the decision.
@@ -264,7 +283,7 @@ If the room decision used a state older than `firstEnd`, expect a conflict. Relo
 
 ```csharp
 // Resume a validated prefix. ApplyAsync owns any partial story frame.
-await integrity.VerifyAsync(bookmark, ct);
+await log.Integrity.VerifyAsync(bookmark, ct);
 await using ILogReader reader = await log.OpenReaderAsync(bookmark.BitOffset, ct);
 while (true)
 {
@@ -400,6 +419,11 @@ Keep an independent ordered record of admissions, bit ranges, successful respons
 | C17 | Repeated create, destroy with open handles, restore a copy at the old location | No clobber. Waiters terminate. Stale handles cannot access the replacement. |
 | C18 | Cancel before admission and after submission. Inject an ambiguous network reply | Definite absence before admission. Later uncertainty cannot masquerade as definite absence. |
 | C19 | Empty content, all-zero values of different bit lengths, partial last byte with dirty padding | Apply §11 policy. No padding leaks into comparisons or digests. |
+| C20 | Open two replica handles with the same definition. Supply the second writer to a Story over the first | Reject at Scribe creation. Neither tail changes. Each integrity service reads its own replica. |
+| C21 | Interrupt the §6 copy at bit 5 and restart after discarding reader buffers | Verify at 5, decode from 3, finish at 9. Reject promotion until authority and continuity are established. |
+| C22 | Hold the first Chronicle flush while another Dana submits. Then lose the first reply | No early visibility or second append. Resolve the first outcome before proceeding. A stale Dana bookmark fails even if the Log writer still has authority. |
+
+C20–C22 are integration checks across [storage](https://github.com/BigRedProf/data/issues/121), [Stories](https://github.com/BigRedProf/data/issues/122) and [Chronicles](https://github.com/BigRedProf/data/issues/123). Keep their schema-aware fixtures above the provider suite.
 
 ### Fault injection and evidence
 
@@ -420,6 +444,8 @@ Keep an independent ordered record of admissions, bit ranges, successful respons
 | [TapeSeriesBitStream](https://github.com/BigRedProf/data/blob/main/src/Tape/TapeSeriesBitStream.cs) and [tests](https://github.com/BigRedProf/data/blob/main/tests/Tape.Test/TapeSeriesStreamTests.cs) | Bit ranges, rollover and regression cases | Give readers independent cursors. Commit partial bits without requiring disposal. |
 | [TapeHelper](https://github.com/BigRedProf/data/blob/main/src/Tape/Internal/TapeHelper.cs) and [DiskTapeProvider](https://github.com/BigRedProf/data/blob/main/src/Tape/Providers/Disk/DiskTapeProvider.cs) | Aligned copy optimizations and bit packing examples | Replace arbitrary overwrites, short-read padding and separate mutable label updates with recoverable append semantics. |
 | [BackupWizard](https://github.com/BigRedProf/data/blob/main/src/Tape/BackupWizard.cs) and [SeriesDigestEngine](https://github.com/BigRedProf/data/blob/main/src/Tape/SeriesDigestEngine.cs) | Integrity concepts and restore fixtures | Chain through each preceding head. Stream exact content independent of playback position. Keep client checkpoints at higher layers. |
+
+[TapeProvider](../src/Tape/TapeProvider.cs) exposes byte-range reads and writes, separate labels, creation, enumeration and lookup. [S3 Tape work #87](https://github.com/BigRedProf/data/issues/87) targets that existing extension point and its optional package. Keep its full and incremental BackupWizard / RestorationWizard round trips as Tape compatibility tests. They do not establish atomic tail publication, stale-writer rejection or [Vault removal of recoverable versions](vault-v1.md#what-successful-destruction-covers). Any future S3 provider for the new contracts needs independent qualification. Neither #87 nor AWS dependencies are prerequisites for the first memory and disk providers.
 
 Build alongside Tape with no runtime dependency on it. Preserve existing consumers and formats. If importing existing series, validate order, gaps, duplicates, content lengths and trusted evidence before copying. Assign a fresh log ID and compare the independently computed prefix checksum. Do not silently reinterpret old labels as the new integrity format.
 
@@ -448,7 +474,7 @@ The eleven decisions in §1 do not settle the following details. These defaults 
 | Integrity profile | Evaluate the appendix profile against realistic bookmark frequency and prefix sizes before freezing it. | Exact-prefix checksums are portable, but frequent rescans could dominate cost. |
 | Package and API | Use the names in §7–8 as review sketches. | Confirm idioms, exception taxonomy, cancellation and serialization before publishing. |
 
-**First design review question.** How often does the command path need a verified bookmark rather than just a committed offset? Returning an offset is cheap. Recomputing a checksum over the entire history on every command could make an otherwise efficient writer impractical. Keep those operations distinct.
+**Bookmark cost.** A Log append returns its exclusive end offset. Alice returns a Chronicle bookmark for that exact transaction boundary. A Log bookmark additionally requires the prefix checksum. Keep the explicit integrity operation and measure its cost. Never substitute an offset alone for verified prefix evidence during recovery. The Chronicle bookmark representation remains open.
 
 
 <a id="vectors"></a>
