@@ -2,6 +2,12 @@
 
 The GitHub **issue** holds ownership and durable work state. A pull request holds code and review threads. This workflow is staged until the Data wake receiver and MIKE configuration complete the pilot in [operating-loop #3](https://github.com/BigRedProf/operating-loop/issues/3).
 
+## Expedition 1
+
+After Russell merges the launch PR and sends the [CJ kickoff](docs/expedition-cj.md), follow the [iteration charter](docs/expedition-v1.md) for this batch. CJ may integrate reviewed and verified experimental Data changes on `expedition` only, subject to repository permissions. Russell retains all merges to `main` and existing compatibility decisions. Worker restrictions remain in force.
+
+Check the active dispatcher before using labels. The older route below requires `ready`. The [team dispatcher](https://github.com/BigRedProf/operating-loop/blob/main/docs/team-dispatcher.md) can claim on the owner label alone. Scope the ticket first.
+
 ## Owners and wakes
 
 | Label | Move | Wake |
