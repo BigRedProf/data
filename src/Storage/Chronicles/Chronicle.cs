@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using VaultStore = BigRedProf.Data.Storage.Vault.Vault;
 
 namespace BigRedProf.Data.Storage.Chronicles
 {
@@ -22,6 +23,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 		private readonly SemaphoreSlim _publishGate;
 		private readonly List<long> _transactionEndOffsets;
 		private ChronicleTokenTable _tokens;
+		private MediaClaimLedger _mediaLedger;
+		private VaultStore? _mediaVault;
+		private MediaPendingWork? _pendingWork;
 		private ILogWriter? _writer;
 		private IScribe<ChronicleTransaction>? _scribe;
 		private long _committedBitOffset;
@@ -48,6 +52,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 			for(int i = 0; i < transactionEndOffsets.Count; ++i)
 				_transactionEndOffsets.Add(transactionEndOffsets[i]);
 			_tokens = tokens;
+			_mediaLedger = new MediaClaimLedger();
+			_mediaVault = null;
+			_pendingWork = null;
 			_committedBitOffset = committedBitOffset;
 			_ownsWriter = false;
 			_faulted = false;
@@ -234,6 +241,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 					endOffset
 				);
 				chronicle.AttachWriter(writer, scribe);
+				chronicle.ReplaceMediaLedger(new MediaClaimLedger());
 				return chronicle;
 			}
 			catch
@@ -273,13 +281,17 @@ namespace BigRedProf.Data.Storage.Chronicles
 			if(replay.EndOffsets.Count > 0)
 				committedOffset = replay.EndOffsets[replay.EndOffsets.Count - 1];
 
-			return new Chronicle(
+			Chronicle chronicle = new Chronicle(
 				log,
 				piedPiper,
 				replay.Tokens,
 				replay.EndOffsets,
 				committedOffset
 			);
+			chronicle.ReplaceMediaLedger(
+				MediaClaimLedger.Replay(replay.Transactions, piedPiper)
+			);
+			return chronicle;
 		}
 
 		/// <summary>
@@ -536,6 +548,53 @@ namespace BigRedProf.Data.Storage.Chronicles
 			}
 		}
 
+		/// <summary>
+		/// Attaches the Vault and pending-work ledger used to validate Record.
+		/// </summary>
+		/// <param name="vault">The Vault. Must not be null.</param>
+		/// <param name="pendingWork">The pending-work ledger. Must not be null.</param>
+		internal void AttachMedia(
+			VaultStore vault,
+			MediaPendingWork pendingWork
+		)
+		{
+			if(vault == null)
+				throw new ArgumentNullException(nameof(vault));
+			if(pendingWork == null)
+				throw new ArgumentNullException(nameof(pendingWork));
+
+			lock(_gate)
+			{
+				ThrowIfDisposedUnlocked();
+				_mediaVault = vault;
+				_pendingWork = pendingWork;
+			}
+		}
+
+		/// <summary>
+		/// Returns a copy of the current media claim ledger.
+		/// </summary>
+		/// <returns>The ledger copy.</returns>
+		internal MediaClaimLedger GetMediaLedger()
+		{
+			lock(_gate)
+			{
+				ThrowIfDisposedUnlocked();
+				return _mediaLedger.Clone();
+			}
+		}
+
+		internal void ReplaceMediaLedger(MediaClaimLedger ledger)
+		{
+			if(ledger == null)
+				throw new ArgumentNullException(nameof(ledger));
+
+			lock(_gate)
+			{
+				_mediaLedger = ledger;
+			}
+		}
+
 		internal bool DraftKnowsStory(
 			TextTrail storyId,
 			ChronicleDraft draft
@@ -568,6 +627,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 				IScribe<ChronicleTransaction> scribe;
 				long expectedOffset;
 				ChronicleTokenTable workingTokens;
+				MediaClaimLedger workingMedia;
+				VaultStore? mediaVault;
+				MediaPendingWork? pendingWork;
 				lock(_gate)
 				{
 					ThrowIfDisposedUnlocked();
@@ -576,6 +638,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 					scribe = _scribe!;
 					expectedOffset = _committedBitOffset;
 					workingTokens = _tokens.Clone();
+					workingMedia = _mediaLedger.Clone();
+					mediaVault = _mediaVault;
+					pendingWork = _pendingWork;
 				}
 
 				if(expectedBookmark != null)
@@ -589,7 +654,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 				ChronicleTransaction transaction = BuildTransaction(
 					draft,
-					workingTokens
+					workingTokens,
+					workingMedia,
+					mediaVault,
+					pendingWork
 				);
 
 				long endOffset;
@@ -617,14 +685,27 @@ namespace BigRedProf.Data.Storage.Chronicles
 				lock(_gate)
 				{
 					_tokens = workingTokens;
+					_mediaLedger = workingMedia;
 					_committedBitOffset = endOffset;
 					_transactionEndOffsets.Add(endOffset);
 				}
 
-				LogBookmark logBookmark = await _log.Integrity.GetBookmarkAsync(
-					endOffset,
-					cancellationToken
-				).ConfigureAwait(false);
+				LogBookmark logBookmark;
+				try
+				{
+					logBookmark = await _log.Integrity.GetBookmarkAsync(
+						endOffset,
+						cancellationToken
+					).ConfigureAwait(false);
+				}
+				catch(Exception exception)
+				{
+					throw new ChronicleUnknownOutcomeException(
+						"The Chronicle append committed, but computing its bookmark failed. Reopen and reconcile before retrying.",
+						exception
+					);
+				}
+
 				ChronicleBookmark bookmark = new ChronicleBookmark(
 					_log.Definition.LogId,
 					logBookmark
@@ -656,10 +737,15 @@ namespace BigRedProf.Data.Storage.Chronicles
 				return;
 
 			long committedOffset = replay.EndOffsets[replay.EndOffsets.Count - 1];
+			MediaClaimLedger mediaLedger = MediaClaimLedger.Replay(
+				replay.Transactions,
+				_piedPiper
+			);
 			lock(_gate)
 			{
 				ThrowIfDisposedUnlocked();
 				_tokens = replay.Tokens;
+				_mediaLedger = mediaLedger;
 				_committedBitOffset = committedOffset;
 				_transactionEndOffsets.Clear();
 				for(int i = 0; i < replay.EndOffsets.Count; ++i)
@@ -719,7 +805,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 		private ChronicleTransaction BuildTransaction(
 			ChronicleDraft draft,
-			ChronicleTokenTable workingTokens
+			ChronicleTokenTable workingTokens,
+			MediaClaimLedger workingMedia,
+			VaultStore? mediaVault,
+			MediaPendingWork? pendingWork
 		)
 		{
 			IReadOnlyList<ChronicleDraftEntry> draftEntries = draft.FreezeAndGetEntries();
@@ -729,6 +818,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 			PackRat<ChronicleStoryDefinition> definitionPackRat =
 				_piedPiper.GetPackRat<ChronicleStoryDefinition>(
 					ChronicleConstants.StoryDefinitionSchemaId
+				);
+			PackRat<MediaResourceRecord> mediaPackRat =
+				_piedPiper.GetPackRat<MediaResourceRecord>(
+					ChronicleConstants.MediaResourceRecordSchemaId
 				);
 			List<ChronicleEntry> entries = new List<ChronicleEntry>(draftEntries.Count);
 			for(int i = 0; i < draftEntries.Count; ++i)
@@ -747,6 +840,16 @@ namespace BigRedProf.Data.Storage.Chronicles
 					workingTokens.DefineToken(definition.Token, definition.StoryId);
 				}
 
+				if(draftEntry.StoryId.Equals(ChronicleConstants.MediaResourceHistoryId))
+				{
+					MediaResourceRecord record = ChronicleBitCodec.UnpackModel(
+						mediaPackRat,
+						draftEntry.Scribble
+					);
+					ValidateRecordPublication(record, mediaVault, pendingWork);
+					workingMedia.Apply(record);
+				}
+
 				ChronicleEntry entry = new ChronicleEntry(
 					token,
 					draftEntry.StoryId,
@@ -756,6 +859,49 @@ namespace BigRedProf.Data.Storage.Chronicles
 			}
 
 			return new ChronicleTransaction(entries);
+		}
+
+		private static void ValidateRecordPublication(
+			MediaResourceRecord record,
+			VaultStore? mediaVault,
+			MediaPendingWork? pendingWork
+		)
+		{
+			if(record.Kind != MediaLifecycleKind.Record)
+				return;
+
+			if(pendingWork == null || mediaVault == null)
+			{
+				throw new ChronicleMediaException(
+					"Record requires verified Vault evidence and pending-work coordination."
+				);
+			}
+
+			MediaPendingDeposit deposit;
+			if(!pendingWork.TryGetVerified(record.ResourceId, out deposit))
+			{
+				throw new ChronicleMediaException(
+					"Record begins a preservation claim only after Vault deposit and verification."
+				);
+			}
+
+			if(
+				record.ContentId == null
+				|| !deposit.ContentId.Equals(record.ContentId)
+				|| deposit.BitLength != record.BitLength
+			)
+			{
+				throw new ChronicleMediaException(
+					"Record content identity does not match verified pending work."
+				);
+			}
+
+			if(!mediaVault.Exists(record.ContentId) || !mediaVault.Verify(record.ContentId))
+			{
+				throw new ChronicleMediaException(
+					"Record requires the verified Code to be present in the Vault."
+				);
+			}
 		}
 
 		private async ValueTask VerifyExpectedBookmarkAsync(

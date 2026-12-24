@@ -46,6 +46,22 @@ namespace BigRedProf.Data.Storage.Chronicles
 					ChronicleConstants.StoryDefinitionSchemaId
 				);
 			}
+
+			if(!piedPiper.IsPackRatRegistered(ChronicleConstants.MediaResourceRecordSchemaId))
+			{
+				piedPiper.RegisterPackRat(
+					new MediaResourceRecordPackRat(piedPiper),
+					ChronicleConstants.MediaResourceRecordSchemaId
+				);
+			}
+
+			if(!piedPiper.IsPackRatRegistered(ChronicleConstants.RequestEnvelopeSchemaId))
+			{
+				piedPiper.RegisterPackRat(
+					new ChronicleRequestEnvelopePackRat(piedPiper),
+					ChronicleConstants.RequestEnvelopeSchemaId
+				);
+			}
 		}
 
 		/// <summary>

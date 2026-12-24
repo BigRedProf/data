@@ -19,6 +19,16 @@ namespace BigRedProf.Data.Storage.Chronicles
 		public const string StoryDefinitionSchemaId = "c1c10001-c1c1-4000-8000-000000000002";
 
 		/// <summary>
+		/// Schema identifier for one MediaResourceHistory lifecycle record.
+		/// </summary>
+		public const string MediaResourceRecordSchemaId = "c1c10001-c1c1-4000-8000-000000000003";
+
+		/// <summary>
+		/// Schema identifier for one application request-ID envelope.
+		/// </summary>
+		public const string RequestEnvelopeSchemaId = "c1c10001-c1c1-4000-8000-000000000004";
+
+		/// <summary>
 		/// Domain separator mixed into a constituent logical Log ID.
 		/// </summary>
 		public const string ConstituentLogIdDomain = "BigRedProf.Data.Chronicle.Constituent.v1";
