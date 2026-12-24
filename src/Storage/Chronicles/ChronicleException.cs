@@ -246,6 +246,71 @@ namespace BigRedProf.Data.Storage.Chronicles
 	}
 
 	/// <summary>
+	/// A media lifecycle decision violated Chronicle retention rules.
+	/// </summary>
+	internal sealed class ChronicleMediaException : ChronicleException
+	{
+		#region constructors
+		/// <summary>
+		/// Creates a media-lifecycle outcome.
+		/// </summary>
+		/// <param name="message">The outcome message. Must not be null.</param>
+		public ChronicleMediaException(string message)
+			: base(message)
+		{
+		}
+
+		/// <summary>
+		/// Creates a media-lifecycle outcome with an inner cause.
+		/// </summary>
+		/// <param name="message">The outcome message. Must not be null.</param>
+		/// <param name="innerException">The inner cause. Must not be null.</param>
+		public ChronicleMediaException(
+			string message,
+			Exception innerException
+		)
+			: base(message, innerException)
+		{
+		}
+		#endregion
+	}
+
+	/// <summary>
+	/// Dependent publication is paused until an unknown outcome is reconciled.
+	/// </summary>
+	internal sealed class ChroniclePublicationPausedException : ChronicleException
+	{
+		#region constructors
+		/// <summary>
+		/// Creates a paused-publication outcome.
+		/// </summary>
+		public ChroniclePublicationPausedException()
+			: base(
+				"Dependent publication is paused until the unknown outcome is reconciled."
+			)
+		{
+		}
+		#endregion
+	}
+
+	/// <summary>
+	/// A projection checkpoint did not match the expected prior bookmark.
+	/// </summary>
+	internal sealed class ChronicleProjectionConflictException : ChronicleException
+	{
+		#region constructors
+		/// <summary>
+		/// Creates a projection-conflict outcome.
+		/// </summary>
+		/// <param name="message">The outcome message. Must not be null.</param>
+		public ChronicleProjectionConflictException(string message)
+			: base(message)
+		{
+		}
+		#endregion
+	}
+
+	/// <summary>
 	/// Committed Chronicle bits could not be interpreted as legal history.
 	/// </summary>
 	internal sealed class ChronicleHistoryException : ChronicleException
