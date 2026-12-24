@@ -225,15 +225,17 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			))
 			{
 				log.FailNextBookmark();
-				await Assert.ThrowsAsync<InvalidOperationException>(
-					async () =>
-					{
-						await chronicle.DefineTokenAsync(
-							ChronicleTestHelpers.ScoringId,
-							ChronicleTestHelpers.ScoringToken
-						);
-					}
-				);
+				ChronicleUnknownOutcomeException unknown =
+					await Assert.ThrowsAsync<ChronicleUnknownOutcomeException>(
+						async () =>
+						{
+							await chronicle.DefineTokenAsync(
+								ChronicleTestHelpers.ScoringId,
+								ChronicleTestHelpers.ScoringToken
+							);
+						}
+					);
+				Assert.IsType<InvalidOperationException>(unknown.InnerException);
 
 				Code scoringToken;
 				Assert.True(

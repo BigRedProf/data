@@ -690,10 +690,22 @@ namespace BigRedProf.Data.Storage.Chronicles
 					_transactionEndOffsets.Add(endOffset);
 				}
 
-				LogBookmark logBookmark = await _log.Integrity.GetBookmarkAsync(
-					endOffset,
-					cancellationToken
-				).ConfigureAwait(false);
+				LogBookmark logBookmark;
+				try
+				{
+					logBookmark = await _log.Integrity.GetBookmarkAsync(
+						endOffset,
+						cancellationToken
+					).ConfigureAwait(false);
+				}
+				catch(Exception exception)
+				{
+					throw new ChronicleUnknownOutcomeException(
+						"The Chronicle append committed, but computing its bookmark failed. Reopen and reconcile before retrying.",
+						exception
+					);
+				}
+
 				ChronicleBookmark bookmark = new ChronicleBookmark(
 					_log.Definition.LogId,
 					logBookmark
