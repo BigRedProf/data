@@ -179,6 +179,147 @@ namespace BigRedProf.Data.Storage.Vault
 			}
 		}
 
+		/// <summary>
+		/// Require that <paramref name="path"/> is an accessible directory.
+		/// A missing, unreadable, or non-directory layout path is unavailability,
+		/// not absence of a Code.
+		/// </summary>
+		/// <param name="path">The directory path.</param>
+		/// <param name="unavailableMessage">The unavailability message.</param>
+		public static void RequireAccessibleDirectory(string path, string unavailableMessage)
+		{
+			if (path == null)
+				throw new ArgumentNullException(nameof(path));
+			if (unavailableMessage == null)
+				throw new ArgumentNullException(nameof(unavailableMessage));
+
+			FileAttributes attributes;
+			try
+			{
+				attributes = File.GetAttributes(path);
+			}
+			catch (Exception exception)
+			{
+				throw WrapStorageAccess(unavailableMessage, exception);
+			}
+
+			if ((attributes & FileAttributes.Directory) == 0)
+			{
+				throw new VaultUnavailableException(
+					unavailableMessage
+				);
+			}
+
+			// GetAttributes on the directory itself can succeed even when the
+			// directory cannot be traversed. Probe a child path so EACCES/EIO
+			// surface instead of looking like an empty or absent store.
+			try
+			{
+				File.GetAttributes(Path.Combine(path, ".vault-access-probe"));
+			}
+			catch (FileNotFoundException)
+			{
+			}
+			catch (Exception exception)
+			{
+				throw WrapStorageAccess(unavailableMessage, exception);
+			}
+		}
+
+		/// <summary>
+		/// True when <paramref name="path"/> is an existing directory. A missing
+		/// leaf returns false. A missing parent, access failure, or non-directory
+		/// throws <see cref="VaultUnavailableException"/>.
+		/// </summary>
+		/// <param name="path">The directory path.</param>
+		/// <returns>True when the directory exists.</returns>
+		public static bool DirectoryExists(string path)
+		{
+			if (path == null)
+				throw new ArgumentNullException(nameof(path));
+
+			FileAttributes attributes;
+			try
+			{
+				attributes = File.GetAttributes(path);
+			}
+			catch (FileNotFoundException)
+			{
+				return false;
+			}
+			catch (Exception exception)
+			{
+				throw WrapStorageAccess(
+					"The Vault could not inspect a storage directory.",
+					exception
+				);
+			}
+
+			if ((attributes & FileAttributes.Directory) == 0)
+			{
+				throw new VaultUnavailableException(
+					"The Vault found a non-directory at a directory path."
+				);
+			}
+
+			return true;
+		}
+
+		/// <summary>
+		/// True when <paramref name="path"/> is an existing file. A missing leaf
+		/// returns false. A missing parent, access failure, or directory at the
+		/// file path throws <see cref="VaultUnavailableException"/>.
+		/// </summary>
+		/// <param name="path">The file path.</param>
+		/// <returns>True when the file exists.</returns>
+		public static bool FileExists(string path)
+		{
+			if (path == null)
+				throw new ArgumentNullException(nameof(path));
+
+			FileAttributes attributes;
+			try
+			{
+				attributes = File.GetAttributes(path);
+			}
+			catch (FileNotFoundException)
+			{
+				return false;
+			}
+			catch (Exception exception)
+			{
+				throw WrapStorageAccess(
+					"The Vault could not inspect a storage file.",
+					exception
+				);
+			}
+
+			if ((attributes & FileAttributes.Directory) != 0)
+			{
+				throw new VaultUnavailableException(
+					"The Vault found a directory at a file path."
+				);
+			}
+
+			return true;
+		}
+
+		private static VaultUnavailableException WrapStorageAccess(string message, Exception exception)
+		{
+			if (exception is VaultUnavailableException unavailable)
+				return unavailable;
+
+			if (
+				exception is IOException
+				|| exception is UnauthorizedAccessException
+			)
+			{
+				return new VaultUnavailableException(message, exception);
+			}
+
+			return new VaultUnavailableException(message, exception);
+		}
+
 		private static int ParseHexNibble(char value)
 		{
 			if (value >= '0' && value <= '9')

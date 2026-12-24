@@ -89,6 +89,7 @@ namespace BigRedProf.Data.Storage.Vault
 			if (source == null)
 				throw new ArgumentNullException(nameof(source));
 			ThrowIfUnavailable();
+			EnsureStorageAccessible();
 
 			if (bitLength < 0)
 				throw new ArgumentOutOfRangeException(nameof(bitLength), "Bit length cannot be negative.");
@@ -147,7 +148,7 @@ namespace BigRedProf.Data.Storage.Vault
 					CompletePendingRemovalUnlocked(digestHex);
 
 					string committedDirectory = DiskVaultLayout.GetCommittedDirectory(_rootDirectory, digestHex);
-					if (Directory.Exists(committedDirectory))
+					if (DiskVaultLayout.DirectoryExists(committedDirectory))
 					{
 						RequireIntactCommittedEntry(identity, committedDirectory, bitLength);
 					}
@@ -159,7 +160,7 @@ namespace BigRedProf.Data.Storage.Vault
 						}
 						catch (IOException)
 						{
-							if (!Directory.Exists(committedDirectory))
+							if (!DiskVaultLayout.DirectoryExists(committedDirectory))
 							{
 								throw new VaultUnavailableException(
 									"The Vault could not publish the deposited Code."
@@ -205,6 +206,7 @@ namespace BigRedProf.Data.Storage.Vault
 			if (destination == null)
 				throw new ArgumentNullException(nameof(destination));
 			ThrowIfUnavailable();
+			EnsureStorageAccessible();
 
 			string digestHex = DiskVaultLayout.ToDigestHex(id);
 			string committedDirectory;
@@ -216,7 +218,7 @@ namespace BigRedProf.Data.Storage.Vault
 				CompletePendingRemovalUnlocked(digestHex);
 
 				committedDirectory = DiskVaultLayout.GetCommittedDirectory(_rootDirectory, digestHex);
-				if (!Directory.Exists(committedDirectory) || PendingRemovalExists(digestHex))
+				if (!DiskVaultLayout.DirectoryExists(committedDirectory) || PendingRemovalExists(digestHex))
 				{
 					throw new VaultNotFoundException(
 						"The requested Code is not present in this Vault."
@@ -246,6 +248,13 @@ namespace BigRedProf.Data.Storage.Vault
 					);
 				}
 				catch (IOException exception)
+				{
+					throw new VaultUnavailableException(
+						"The Vault could not read the committed Code.",
+						exception
+					);
+				}
+				catch (UnauthorizedAccessException exception)
 				{
 					throw new VaultUnavailableException(
 						"The Vault could not read the committed Code.",
@@ -297,12 +306,20 @@ namespace BigRedProf.Data.Storage.Vault
 					exception
 				);
 			}
+			catch (UnauthorizedAccessException exception)
+			{
+				throw new VaultUnavailableException(
+					"The Vault could not read the committed Code.",
+					exception
+				);
+			}
 		}
 
 		public bool Exists(Multihash id)
 		{
 			VaultVerifier.EnsureSupportedIdentity(id);
 			ThrowIfUnavailable();
+			EnsureStorageAccessible();
 			Hit(VaultFaultPoint.Exists, id);
 
 			string digestHex = DiskVaultLayout.ToDigestHex(id);
@@ -319,6 +336,7 @@ namespace BigRedProf.Data.Storage.Vault
 		{
 			VaultVerifier.EnsureSupportedIdentity(id);
 			ThrowIfUnavailable();
+			EnsureStorageAccessible();
 			Hit(VaultFaultPoint.RemoveBefore, id);
 
 			string digestHex = DiskVaultLayout.ToDigestHex(id);
@@ -329,7 +347,9 @@ namespace BigRedProf.Data.Storage.Vault
 				ThrowIfUnavailable();
 
 				bool pending = PendingRemovalExists(digestHex);
-				bool committed = Directory.Exists(DiskVaultLayout.GetCommittedDirectory(_rootDirectory, digestHex));
+				bool committed = DiskVaultLayout.DirectoryExists(
+					DiskVaultLayout.GetCommittedDirectory(_rootDirectory, digestHex)
+				);
 				if (!pending && !committed)
 				{
 					removed = false;
@@ -352,6 +372,7 @@ namespace BigRedProf.Data.Storage.Vault
 		public IEnumerable<Multihash> Enumerate()
 		{
 			ThrowIfUnavailable();
+			EnsureStorageAccessible();
 			Hit(VaultFaultPoint.Enumerate, null);
 
 			string committedRoot = DiskVaultLayout.GetCommittedRoot(_rootDirectory);
@@ -381,6 +402,13 @@ namespace BigRedProf.Data.Storage.Vault
 				enumerator = directories.GetEnumerator();
 			}
 			catch (IOException exception)
+			{
+				throw new VaultUnavailableException(
+					"The Vault could not enumerate committed Codes.",
+					exception
+				);
+			}
+			catch (UnauthorizedAccessException exception)
 			{
 				throw new VaultUnavailableException(
 					"The Vault could not enumerate committed Codes.",
@@ -468,7 +496,7 @@ namespace BigRedProf.Data.Storage.Vault
 			lock (identityLock)
 			{
 				string committedDirectory = DiskVaultLayout.GetCommittedDirectory(_rootDirectory, digestHex);
-				if (!Directory.Exists(committedDirectory) || PendingRemovalExists(digestHex))
+				if (!DiskVaultLayout.DirectoryExists(committedDirectory) || PendingRemovalExists(digestHex))
 				{
 					throw new VaultNotFoundException(
 						"The requested Code is not present in this Vault."
@@ -493,6 +521,7 @@ namespace BigRedProf.Data.Storage.Vault
 		public void CleanupAbandoned()
 		{
 			ThrowIfUnavailable();
+			EnsureStorageAccessible();
 			CompletePendingRemovals();
 			CleanupAbandonedStaging();
 		}
@@ -516,7 +545,7 @@ namespace BigRedProf.Data.Storage.Vault
 		public bool HasCommittedDirectory(Multihash id)
 		{
 			VaultVerifier.EnsureSupportedIdentity(id);
-			return Directory.Exists(
+			return DiskVaultLayout.DirectoryExists(
 				DiskVaultLayout.GetCommittedDirectory(_rootDirectory, DiskVaultLayout.ToDigestHex(id))
 			);
 		}
@@ -540,6 +569,26 @@ namespace BigRedProf.Data.Storage.Vault
 					);
 				}
 			}
+		}
+
+		private void EnsureStorageAccessible()
+		{
+			DiskVaultLayout.RequireAccessibleDirectory(
+				_rootDirectory,
+				"The Vault storage root is unavailable."
+			);
+			DiskVaultLayout.RequireAccessibleDirectory(
+				DiskVaultLayout.GetCommittedRoot(_rootDirectory),
+				"The Vault committed directory is unavailable."
+			);
+			DiskVaultLayout.RequireAccessibleDirectory(
+				DiskVaultLayout.GetPendingRemovalRoot(_rootDirectory),
+				"The Vault pending-removal directory is unavailable."
+			);
+			DiskVaultLayout.RequireAccessibleDirectory(
+				DiskVaultLayout.GetStagingRoot(_rootDirectory),
+				"The Vault staging directory is unavailable."
+			);
 		}
 
 		private void EnsureLayout()
@@ -582,6 +631,13 @@ namespace BigRedProf.Data.Storage.Vault
 					exception
 				);
 			}
+			catch (UnauthorizedAccessException exception)
+			{
+				throw new VaultUnavailableException(
+					"The Vault could not read pending-removal records.",
+					exception
+				);
+			}
 
 			for (int i = 0; i < pendingFiles.Length; ++i)
 			{
@@ -607,6 +663,13 @@ namespace BigRedProf.Data.Storage.Vault
 				stagingDirectories = Directory.GetDirectories(stagingRoot);
 			}
 			catch (IOException exception)
+			{
+				throw new VaultUnavailableException(
+					"The Vault could not read staging directories.",
+					exception
+				);
+			}
+			catch (UnauthorizedAccessException exception)
 			{
 				throw new VaultUnavailableException(
 					"The Vault could not read staging directories.",
@@ -661,22 +724,16 @@ namespace BigRedProf.Data.Storage.Vault
 			if (PendingRemovalExists(digestHex))
 				return false;
 
-			return Directory.Exists(DiskVaultLayout.GetCommittedDirectory(_rootDirectory, digestHex));
+			return DiskVaultLayout.DirectoryExists(
+				DiskVaultLayout.GetCommittedDirectory(_rootDirectory, digestHex)
+			);
 		}
 
 		private bool PendingRemovalExists(string digestHex)
 		{
-			try
-			{
-				return File.Exists(DiskVaultLayout.GetPendingRemovalPath(_rootDirectory, digestHex));
-			}
-			catch (IOException exception)
-			{
-				throw new VaultUnavailableException(
-					"The Vault could not read pending-removal records.",
-					exception
-				);
-			}
+			return DiskVaultLayout.FileExists(
+				DiskVaultLayout.GetPendingRemovalPath(_rootDirectory, digestHex)
+			);
 		}
 
 		private void WritePendingRemoval(string digestHex)
@@ -696,6 +753,13 @@ namespace BigRedProf.Data.Storage.Vault
 					exception
 				);
 			}
+			catch (UnauthorizedAccessException exception)
+			{
+				throw new VaultUnavailableException(
+					"The Vault could not record pending removal.",
+					exception
+				);
+			}
 		}
 
 		private void CompletePendingRemovalUnlocked(string digestHex)
@@ -709,7 +773,7 @@ namespace BigRedProf.Data.Storage.Vault
 			string pendingPath = DiskVaultLayout.GetPendingRemovalPath(_rootDirectory, digestHex);
 			try
 			{
-				if (File.Exists(pendingPath))
+				if (DiskVaultLayout.FileExists(pendingPath))
 					File.Delete(pendingPath);
 			}
 			catch (IOException exception)
@@ -719,8 +783,15 @@ namespace BigRedProf.Data.Storage.Vault
 					exception
 				);
 			}
+			catch (UnauthorizedAccessException exception)
+			{
+				throw new VaultUnavailableException(
+					"The Vault could not finish pending removal.",
+					exception
+				);
+			}
 
-			if (Directory.Exists(committedDirectory) || File.Exists(pendingPath))
+			if (DiskVaultLayout.DirectoryExists(committedDirectory) || DiskVaultLayout.FileExists(pendingPath))
 			{
 				throw new VaultUnavailableException(
 					"The Vault could not finish pending removal."
@@ -747,6 +818,13 @@ namespace BigRedProf.Data.Storage.Vault
 				);
 			}
 			catch (IOException exception)
+			{
+				throw new VaultUnavailableException(
+					"The Vault could not read the existing Code.",
+					exception
+				);
+			}
+			catch (UnauthorizedAccessException exception)
 			{
 				throw new VaultUnavailableException(
 					"The Vault could not read the existing Code.",
@@ -820,6 +898,13 @@ namespace BigRedProf.Data.Storage.Vault
 					exception
 				);
 			}
+			catch (UnauthorizedAccessException exception)
+			{
+				throw new VaultUnavailableException(
+					"The Vault could not read the existing Code.",
+					exception
+				);
+			}
 		}
 
 		private static void CreateDirectory(string path)
@@ -831,7 +916,7 @@ namespace BigRedProf.Data.Storage.Vault
 		{
 			try
 			{
-				if (Directory.Exists(path))
+				if (DiskVaultLayout.DirectoryExists(path))
 					Directory.Delete(path, true);
 			}
 			catch (IOException exception)
@@ -854,13 +939,16 @@ namespace BigRedProf.Data.Storage.Vault
 		{
 			try
 			{
-				if (Directory.Exists(path))
+				if (DiskVaultLayout.DirectoryExists(path))
 					Directory.Delete(path, true);
 			}
 			catch (IOException)
 			{
 			}
 			catch (UnauthorizedAccessException)
+			{
+			}
+			catch (VaultUnavailableException)
 			{
 			}
 		}
