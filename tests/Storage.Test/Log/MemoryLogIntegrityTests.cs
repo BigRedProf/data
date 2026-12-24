@@ -1,5 +1,6 @@
 using BigRedProf.Data.Core;
 using BigRedProf.Data.Storage.Log;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -230,6 +231,108 @@ namespace BigRedProf.Data.Storage.Test.Log
 			SegmentDigests firstSegment = await first.Integrity.GetSegmentDigestsAsync(0);
 			SegmentDigests secondSegment = await second.Integrity.GetSegmentDigestsAsync(0);
 			Assert.Equal(firstSegment.Head, secondSegment.Head);
+		}
+
+		[Fact]
+		public async Task IncrementalIntegrityHashingStreamsBoundedChunks()
+		{
+			TrackingReadHook hook = new TrackingReadHook();
+			MemoryLogProvider provider = new MemoryLogProvider(hook);
+			ILog log = await LogTestHelpers.CreateLogAsync(
+				provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken()
+			);
+
+			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				await writer.AppendAsync(new Code("101110010100"));
+			}
+
+			LogIntegrity integrity = (LogIntegrity)log.Integrity;
+			integrity.ReadChunkBits = 4;
+			hook.Bind(integrity);
+
+			LogBookmark bookmark = await log.Integrity.GetBookmarkAsync(12);
+			Assert.Equal(
+				"46b866f65807282e129d3649fbd500a51827dc63618dea927b3d02e8bff7888b",
+				LogTestHelpers.ToHex(bookmark.Checksum.Digest)
+			);
+			Assert.Equal(3, hook.ReadCount);
+			Assert.Equal(3, hook.HashedCount);
+			Assert.Equal(1, hook.MaxOutstandingChunks);
+
+			((MemoryLogReplica)((LogHandle)log).Replica).Store.ForgetDigests();
+			hook.Reset();
+			SegmentDigests segment0 = await log.Integrity.GetSegmentDigestsAsync(0);
+			Assert.Equal(
+				"93b3726875bfd1de6779c1b57a1dac4f455ca9d66506578a8898240bf39858da",
+				LogTestHelpers.ToHex(segment0.Content.Digest)
+			);
+			Assert.Equal(2, hook.ReadCount);
+			Assert.Equal(2, hook.HashedCount);
+			Assert.Equal(1, hook.MaxOutstandingChunks);
+		}
+		#endregion
+
+		#region nested types
+		private sealed class TrackingReadHook : ILogFaultHook
+		{
+			private int _outstanding;
+
+			public int ReadCount
+			{
+				get;
+				private set;
+			}
+
+			public int HashedCount
+			{
+				get;
+				private set;
+			}
+
+			public int MaxOutstandingChunks
+			{
+				get;
+				private set;
+			}
+
+			public void Bind(LogIntegrity integrity)
+			{
+				integrity.AfterChunkHashed = OnChunkHashed;
+			}
+
+			public void Reset()
+			{
+				ReadCount = 0;
+				HashedCount = 0;
+				MaxOutstandingChunks = 0;
+				_outstanding = 0;
+			}
+
+			public ValueTask OnBoundaryAsync(
+				LogFaultPoint point,
+				CancellationToken cancellationToken
+			)
+			{
+				if(point == LogFaultPoint.BeforeRead)
+				{
+					ReadCount++;
+					_outstanding++;
+					if(_outstanding > MaxOutstandingChunks)
+						MaxOutstandingChunks = _outstanding;
+				}
+
+				return default;
+			}
+
+			private void OnChunkHashed()
+			{
+				HashedCount++;
+				_outstanding--;
+			}
 		}
 		#endregion
 	}

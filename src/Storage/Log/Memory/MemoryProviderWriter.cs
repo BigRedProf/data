@@ -14,6 +14,7 @@ namespace BigRedProf.Data.Storage.Log
 		private readonly MemoryLogReplica _replica;
 		private readonly Guid _sessionId;
 		private readonly Code _writerToken;
+		private readonly SemaphoreSlim _sessionGate;
 		private bool _disposed;
 		private bool _faulted;
 		#endregion
@@ -41,6 +42,7 @@ namespace BigRedProf.Data.Storage.Log
 			_sessionId = sessionId;
 			InitialBitOffset = initialBitOffset;
 			_writerToken = writerToken;
+			_sessionGate = new SemaphoreSlim(1, 1);
 			_disposed = false;
 			_faulted = false;
 		}
@@ -63,8 +65,7 @@ namespace BigRedProf.Data.Storage.Log
 		)
 		{
 			ThrowIfUnusable(expectedWriterToken, content);
-			return _replica.AppendAsync(
-				_sessionId,
+			return AppendSerializedAsync(
 				expectedWriterToken,
 				null,
 				content,
@@ -81,13 +82,37 @@ namespace BigRedProf.Data.Storage.Log
 		)
 		{
 			ThrowIfUnusable(expectedWriterToken, content);
-			return _replica.AppendAsync(
-				_sessionId,
+			return AppendSerializedAsync(
 				expectedWriterToken,
 				expectedBitOffset,
 				content,
 				cancellationToken
 			);
+		}
+
+		private async ValueTask<long> AppendSerializedAsync(
+			Code expectedWriterToken,
+			long? expectedBitOffset,
+			Code content,
+			CancellationToken cancellationToken
+		)
+		{
+			await _sessionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+			try
+			{
+				ThrowIfUnusable(expectedWriterToken, content);
+				return await _replica.AppendAsync(
+					_sessionId,
+					expectedWriterToken,
+					expectedBitOffset,
+					content,
+					cancellationToken
+				).ConfigureAwait(false);
+			}
+			finally
+			{
+				_sessionGate.Release();
+			}
 		}
 
 		/// <summary>

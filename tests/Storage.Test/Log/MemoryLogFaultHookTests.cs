@@ -210,6 +210,47 @@ namespace BigRedProf.Data.Storage.Test.Log
 		}
 
 		[Fact]
+		public async Task ReplacementSessionAppendsWhileRevokedBeforeAppendRemainsPaused()
+		{
+			ControllableLogFaultHook hook = new ControllableLogFaultHook();
+			MemoryLogProvider provider = new MemoryLogProvider(hook);
+			Code tokenT = new Code("1010");
+			Code tokenU = new Code("0101");
+			ILog log = await LogTestHelpers.CreateLogAsync(
+				provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				tokenT
+			);
+
+			ILogWriter oldWriter = await log.OpenWriterAsync(tokenT);
+			hook.ArmPause(LogFaultPoint.BeforeAppend);
+			Task<long> oldAppend = oldWriter.AppendAsync(new Code("101")).AsTask();
+			await hook.WaitUntilReachedAsync(LogFaultPoint.BeforeAppend);
+			Assert.Equal(0, await log.GetCommittedBitLengthAsync());
+
+			ILogReplica replica = ((LogHandle)log).Replica;
+			await replica.ChangeWriterAsync(tokenT, tokenU);
+			ILogWriter successor = await log.OpenWriterAsync(tokenU);
+			Assert.Equal(2, await successor.AppendAsync(new Code("00")));
+			Assert.False(oldAppend.IsCompleted);
+
+			hook.Release(LogFaultPoint.BeforeAppend);
+			await Assert.ThrowsAsync<LogStaleSessionException>(
+				async () =>
+				{
+					await oldAppend;
+				}
+			);
+
+			Assert.Equal(2, await log.GetCommittedBitLengthAsync());
+			Assert.Equal(new Code("00"), await replica.ReadExactlyAsync(0, 2));
+
+			await successor.DisposeAsync();
+			await oldWriter.DisposeAsync();
+		}
+
+		[Fact]
 		public async Task DisposeWaitsForAnAppendStartedConcurrentlyBeforeAdmission()
 		{
 			ControllableLogFaultHook hook = new ControllableLogFaultHook();

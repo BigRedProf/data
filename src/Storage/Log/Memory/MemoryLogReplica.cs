@@ -185,40 +185,18 @@ namespace BigRedProf.Data.Storage.Log
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			ThrowIfUnavailable();
-			await _store.EnterAppendAsync(cancellationToken).ConfigureAwait(false);
-			long endOffset;
-			try
-			{
-				await _store.FaultHook.OnBoundaryAsync(
-					LogFaultPoint.BeforeAppend,
-					cancellationToken
-				).ConfigureAwait(false);
-				ThrowIfUnavailable();
+			await _store.FaultHook.OnBoundaryAsync(
+				LogFaultPoint.BeforeAppend,
+				cancellationToken
+			).ConfigureAwait(false);
+			ThrowIfUnavailable();
 
-				long admittedOffset = expectedBitOffset ?? _store.GetCommittedBitLength();
-				try
-				{
-					endOffset = _store.Append(
-						sessionId,
-						expectedWriterToken,
-						admittedOffset,
-						content
-					);
-				}
-				catch(Exception exception) when (
-					exception is LogException
-					|| exception is ArgumentException
-				)
-				{
-					throw;
-				}
-			}
-			finally
-			{
-				// Release the admission gate after commit so a replacement session is
-				// not blocked on a revoked writer's acknowledgment hook.
-				_store.ExitAppend();
-			}
+			long endOffset = _store.Append(
+				sessionId,
+				expectedWriterToken,
+				expectedBitOffset,
+				content
+			);
 
 			try
 			{

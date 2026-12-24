@@ -1,6 +1,8 @@
 using BigRedProf.Data.Core;
 using System;
 using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace BigRedProf.Data.Storage.Log
 {
@@ -146,6 +148,94 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
+		/// Computes the canonical bookmark checksum by streaming bounded reads.
+		/// </summary>
+		/// <param name="bitOffset">The exclusive end offset. Must be nonnegative.</param>
+		/// <param name="chunkBits">The positive maximum bits per read.</param>
+		/// <param name="readBits">An async reader for committed ranges. Must not be null.</param>
+		/// <param name="afterChunkHashed">Optional callback invoked after each chunk is hashed and released.</param>
+		/// <param name="cancellationToken">The cancellation token.</param>
+		/// <returns>The bookmark checksum.</returns>
+		public static async ValueTask<Multihash> ComputeBookmarkChecksumAsync(
+			long bitOffset,
+			int chunkBits,
+			Func<long, int, CancellationToken, ValueTask<Code>> readBits,
+			Action? afterChunkHashed,
+			CancellationToken cancellationToken
+		)
+		{
+			if(readBits == null)
+				throw new ArgumentNullException(nameof(readBits));
+			if(bitOffset < 0)
+			{
+				throw new ArgumentOutOfRangeException(
+					nameof(bitOffset),
+					"Bookmark offset cannot be negative."
+				);
+			}
+
+			using(SHA256 sha256 = SHA256.Create())
+			{
+				AppendBytes(sha256, new byte[] { BookmarkTag });
+				await AppendPackedBitsAsync(
+					sha256,
+					0,
+					bitOffset,
+					chunkBits,
+					readBits,
+					afterChunkHashed,
+					cancellationToken
+				).ConfigureAwait(false);
+				AppendBytes(sha256, EncodeUnsignedBigEndian(bitOffset));
+				return Finish(sha256);
+			}
+		}
+
+		/// <summary>
+		/// Computes a sealed-segment content digest by streaming bounded reads.
+		/// </summary>
+		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
+		/// <param name="chunkBits">The positive maximum bits per read.</param>
+		/// <param name="readBits">An async reader for ranges within the segment. Must not be null.</param>
+		/// <param name="afterChunkHashed">Optional callback invoked after each chunk is hashed and released.</param>
+		/// <param name="cancellationToken">The cancellation token.</param>
+		/// <returns>The content digest.</returns>
+		public static async ValueTask<Multihash> ComputeSegmentContentAsync(
+			long segmentCapacityBits,
+			int chunkBits,
+			Func<long, int, CancellationToken, ValueTask<Code>> readBits,
+			Action? afterChunkHashed,
+			CancellationToken cancellationToken
+		)
+		{
+			if(readBits == null)
+				throw new ArgumentNullException(nameof(readBits));
+			if(segmentCapacityBits <= 0)
+			{
+				throw new ArgumentOutOfRangeException(
+					nameof(segmentCapacityBits),
+					"Segment capacity must be a positive bit count."
+				);
+			}
+
+			using(SHA256 sha256 = SHA256.Create())
+			{
+				AppendBytes(sha256, new byte[] { ContentTag });
+				AppendBytes(sha256, EncodeUnsignedBigEndian(segmentCapacityBits));
+				await AppendPackedBitsAsync(
+					sha256,
+					0,
+					segmentCapacityBits,
+					chunkBits,
+					readBits,
+					afterChunkHashed,
+					cancellationToken
+				).ConfigureAwait(false);
+				return Finish(sha256);
+			}
+		}
+
+		/// <summary>
 		/// Computes the canonical bookmark checksum of the prefix <c>[0, bitOffset)</c>.
 		/// </summary>
 		/// <param name="bitOffset">The exclusive end offset. Must be nonnegative.</param>
@@ -230,6 +320,52 @@ namespace BigRedProf.Data.Storage.Log
 				}
 
 				packer.Append(bits, sha256);
+				offset = LogSegmentMath.AddBitCount(offset, chunk);
+				remaining -= chunk;
+			}
+
+			packer.Flush(sha256);
+		}
+
+		private static async ValueTask AppendPackedBitsAsync(
+			SHA256 sha256,
+			long startOffset,
+			long bitCount,
+			int chunkBits,
+			Func<long, int, CancellationToken, ValueTask<Code>> readBits,
+			Action? afterChunkHashed,
+			CancellationToken cancellationToken
+		)
+		{
+			if(chunkBits <= 0)
+			{
+				throw new ArgumentOutOfRangeException(
+					nameof(chunkBits),
+					"The integrity chunk size must be positive."
+				);
+			}
+
+			LogBitPacker packer = new LogBitPacker();
+			long remaining = bitCount;
+			long offset = startOffset;
+			while(remaining > 0)
+			{
+				int chunk = remaining > chunkBits ? chunkBits : (int)remaining;
+				Code bits = await readBits(offset, chunk, cancellationToken).ConfigureAwait(false);
+				if(bits == null)
+					throw new InvalidOperationException("The bit reader returned null.");
+
+				if(bits.Length != chunk)
+				{
+					throw new InvalidOperationException(
+						"The bit reader returned a different length than requested."
+					);
+				}
+
+				packer.Append(bits, sha256);
+				if(afterChunkHashed != null)
+					afterChunkHashed();
+
 				offset = LogSegmentMath.AddBitCount(offset, chunk);
 				remaining -= chunk;
 			}

@@ -18,7 +18,6 @@ namespace BigRedProf.Data.Storage.Log
 		private readonly LogBitBuffer _bits;
 		private readonly Dictionary<long, SegmentDigests> _digests;
 		private readonly List<Waiter> _waiters;
-		private readonly SemaphoreSlim _appendGate;
 		private Code _writerToken;
 		private Guid _activeSessionId;
 		private int _nextSessionNumber;
@@ -50,7 +49,6 @@ namespace BigRedProf.Data.Storage.Log
 			_bits = new LogBitBuffer();
 			_digests = new Dictionary<long, SegmentDigests>();
 			_waiters = new List<Waiter>();
-			_appendGate = new SemaphoreSlim(1, 1);
 			_writerToken = initialToken;
 			_activeSessionId = Guid.Empty;
 			_nextSessionNumber = 1;
@@ -201,7 +199,7 @@ namespace BigRedProf.Data.Storage.Log
 		public long Append(
 			Guid sessionId,
 			Code expectedWriterToken,
-			long expectedBitOffset,
+			long? expectedBitOffset,
 			Code content
 		)
 		{
@@ -217,7 +215,7 @@ namespace BigRedProf.Data.Storage.Log
 				);
 			}
 
-			if(expectedBitOffset < 0)
+			if(expectedBitOffset.HasValue && expectedBitOffset.Value < 0)
 			{
 				throw new LogInvalidRangeException(
 					"Expected bit offset cannot be negative."
@@ -232,10 +230,11 @@ namespace BigRedProf.Data.Storage.Log
 				if(_writerToken != expectedWriterToken)
 					throw new LogTokenMismatchException();
 
-				if(expectedBitOffset != _bits.Length)
+				long admittedOffset = expectedBitOffset ?? _bits.Length;
+				if(admittedOffset != _bits.Length)
 				{
 					throw new LogOffsetMismatchException(
-						expectedBitOffset,
+						admittedOffset,
 						_bits.Length
 					);
 				}
@@ -292,6 +291,18 @@ namespace BigRedProf.Data.Storage.Log
 
 				_writerToken = newWriterToken;
 				_activeSessionId = Guid.Empty;
+			}
+		}
+
+		/// <summary>
+		/// Drops stored digest records so reconstruction can be tested.
+		/// </summary>
+		internal void ForgetDigests()
+		{
+			lock(_gate)
+			{
+				ThrowIfDestroyed();
+				_digests.Clear();
 			}
 		}
 
@@ -419,24 +430,6 @@ namespace BigRedProf.Data.Storage.Log
 			{
 				await waiter.Completion.Task.ConfigureAwait(false);
 			}
-		}
-
-		/// <summary>
-		/// Serializes append admission and commit for this replica.
-		/// </summary>
-		/// <param name="cancellationToken">The cancellation token.</param>
-		/// <returns>A task that completes when this append may proceed.</returns>
-		public Task EnterAppendAsync(CancellationToken cancellationToken)
-		{
-			return _appendGate.WaitAsync(cancellationToken);
-		}
-
-		/// <summary>
-		/// Releases the append serialization gate.
-		/// </summary>
-		public void ExitAppend()
-		{
-			_appendGate.Release();
 		}
 
 		/// <summary>

@@ -24,6 +24,27 @@ namespace BigRedProf.Data.Storage.Log
 			if(replica == null)
 				throw new ArgumentNullException(nameof(replica));
 			_replica = replica;
+			ReadChunkBits = Code.MaxLength;
+		}
+		#endregion
+
+		#region properties
+		/// <summary>
+		/// The maximum bits read in one integrity chunk. Tests may lower this value.
+		/// </summary>
+		internal int ReadChunkBits
+		{
+			get;
+			set;
+		}
+
+		/// <summary>
+		/// Optional callback invoked after each integrity chunk is hashed and released.
+		/// </summary>
+		internal Action? AfterChunkHashed
+		{
+			get;
+			set;
 		}
 		#endregion
 
@@ -136,30 +157,17 @@ namespace BigRedProf.Data.Storage.Log
 		#endregion
 
 		#region private methods
-		private async ValueTask<Multihash> ComputePrefixChecksumAsync(
+		private ValueTask<Multihash> ComputePrefixChecksumAsync(
 			long bitOffset,
 			CancellationToken cancellationToken
 		)
 		{
-			Code[] chunks = await ReadRangeChunksAsync(
-				0,
+			return LogIntegrityProfile.ComputeBookmarkChecksumAsync(
 				bitOffset,
+				ReadChunkBits,
+				ReadReplicaBitsAsync,
+				AfterChunkHashed,
 				cancellationToken
-			).ConfigureAwait(false);
-			int chunkIndex = 0;
-			int chunkOffset = 0;
-			return LogIntegrityProfile.ComputeBookmarkChecksum(
-				bitOffset,
-				delegate(long requestedOffset, int bitCount)
-				{
-					return ReadFromChunks(
-						chunks,
-						ref chunkIndex,
-						ref chunkOffset,
-						requestedOffset,
-						bitCount
-					);
-				}
 			);
 		}
 
@@ -172,26 +180,17 @@ namespace BigRedProf.Data.Storage.Log
 				segmentNumber,
 				_replica.Definition.SegmentCapacityBits
 			);
-			Code[] chunks = await ReadRangeChunksAsync(
-				startOffset,
+			Multihash content = await LogIntegrityProfile.ComputeSegmentContentAsync(
 				_replica.Definition.SegmentCapacityBits,
+				ReadChunkBits,
+				delegate(long relativeOffset, int bitCount, CancellationToken readCancellation)
+				{
+					long absoluteOffset = LogSegmentMath.AddBitCount(startOffset, relativeOffset);
+					return ReadReplicaBitsAsync(absoluteOffset, bitCount, readCancellation);
+				},
+				AfterChunkHashed,
 				cancellationToken
 			).ConfigureAwait(false);
-			int chunkIndex = 0;
-			int chunkOffset = 0;
-			Multihash content = LogIntegrityProfile.ComputeSegmentContent(
-				_replica.Definition.SegmentCapacityBits,
-				delegate(long relativeOffset, int bitCount)
-				{
-					return ReadFromChunks(
-						chunks,
-						ref chunkIndex,
-						ref chunkOffset,
-						relativeOffset,
-						bitCount
-					);
-				}
-			);
 
 			Multihash parent;
 			if(segmentNumber == 0)
@@ -213,74 +212,13 @@ namespace BigRedProf.Data.Storage.Log
 			return new SegmentDigests(segmentNumber, content, parent, head);
 		}
 
-		private async ValueTask<Code[]> ReadRangeChunksAsync(
-			long startOffset,
-			long bitCount,
+		private ValueTask<Code> ReadReplicaBitsAsync(
+			long bitOffset,
+			int bitCount,
 			CancellationToken cancellationToken
 		)
 		{
-			if(bitCount == 0)
-				return Array.Empty<Code>();
-
-			int chunkCount = 0;
-			long remaining = bitCount;
-			while(remaining > 0)
-			{
-				chunkCount++;
-				int chunk = remaining > Code.MaxLength ? Code.MaxLength : (int)remaining;
-				remaining -= chunk;
-			}
-
-			Code[] chunks = new Code[chunkCount];
-			long offset = startOffset;
-			remaining = bitCount;
-			for(int i = 0; i < chunkCount; ++i)
-			{
-				int chunk = remaining > Code.MaxLength ? Code.MaxLength : (int)remaining;
-				chunks[i] = await _replica.ReadExactlyAsync(
-					offset,
-					chunk,
-					cancellationToken
-				).ConfigureAwait(false);
-				offset = LogSegmentMath.AddBitCount(offset, chunk);
-				remaining -= chunk;
-			}
-
-			return chunks;
-		}
-
-		private static Code ReadFromChunks(
-			Code[] chunks,
-			ref int chunkIndex,
-			ref int chunkOffset,
-			long requestedOffset,
-			int bitCount
-		)
-		{
-			if(chunkIndex >= chunks.Length)
-			{
-				throw new InvalidOperationException(
-					"The integrity reader exhausted the buffered prefix."
-				);
-			}
-
-			Code chunk = chunks[chunkIndex];
-			if(chunkOffset + bitCount > chunk.Length)
-			{
-				throw new InvalidOperationException(
-					"The integrity reader requested bits across an unexpected chunk boundary."
-				);
-			}
-
-			Code bits = chunk[chunkOffset, bitCount];
-			chunkOffset += bitCount;
-			if(chunkOffset == chunk.Length)
-			{
-				chunkIndex++;
-				chunkOffset = 0;
-			}
-
-			return bits;
+			return _replica.ReadExactlyAsync(bitOffset, bitCount, cancellationToken);
 		}
 		#endregion
 	}
