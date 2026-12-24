@@ -18,8 +18,9 @@ namespace BigRedProf.Data.Storage.Log
 	/// length. It never invents zeros for missing committed bits.
 	///
 	/// Scope: one process should own a given root. In-process callers share
-	/// replica stores through this provider instance. Multi-process sharing of
-	/// one root is unsupported; there is no lock file or distributed fencing.
+	/// replica stores through a process-wide registry keyed by the canonical
+	/// root path. Multi-process sharing of one root is unsupported; there is no
+	/// lock file or distributed fencing.
 	///
 	/// Durability depends on the filesystem honoring
 	/// <c>FileStream.Flush(true)</c> and same-volume rename. Directory fsync is
@@ -34,10 +35,8 @@ namespace BigRedProf.Data.Storage.Log
 		#endregion
 
 		#region fields
-		private readonly object _gate;
 		private readonly string _rootDirectory;
 		private readonly ILogFaultHook _faultHook;
-		private readonly Dictionary<Guid, DiskLogStore> _stores;
 		private bool _disposed;
 		#endregion
 
@@ -74,10 +73,8 @@ namespace BigRedProf.Data.Storage.Log
 			if(faultHook == null)
 				throw new ArgumentNullException(nameof(faultHook));
 
-			_gate = new object();
-			_rootDirectory = Path.GetFullPath(rootDirectory);
+			_rootDirectory = CanonicalizeRootDirectory(rootDirectory);
 			_faultHook = faultHook;
-			_stores = new Dictionary<Guid, DiskLogStore>();
 			_disposed = false;
 
 			EnsureRoot();
@@ -87,7 +84,7 @@ namespace BigRedProf.Data.Storage.Log
 
 		#region properties
 		/// <summary>
-		/// Absolute root directory of this provider.
+		/// Absolute canonical root directory of this provider.
 		/// </summary>
 		public string RootDirectory
 		{
@@ -114,10 +111,13 @@ namespace BigRedProf.Data.Storage.Log
 			ThrowIfDisposed();
 			EnsureRoot();
 
-			string logDirectory = DiskLogLayout.GetLogDirectory(_rootDirectory, definition.LogId);
-			lock(_gate)
+			RootRegistryEntry entry = GetRegisteredRoot();
+			lock(entry.Gate)
 			{
-				if(_stores.ContainsKey(definition.LogId))
+				ThrowIfDisposed();
+
+				DiskLogStore? existing;
+				if(entry.Stores.TryGetValue(definition.LogId, out existing) && existing != null)
 				{
 					throw new ArgumentException(
 						"A replica with this log ID already exists at this location.",
@@ -125,6 +125,7 @@ namespace BigRedProf.Data.Storage.Log
 					);
 				}
 
+				string logDirectory = DiskLogLayout.GetLogDirectory(_rootDirectory, definition.LogId);
 				if(DiskLogLayout.DirectoryExists(logDirectory)
 					&& !DiskLogLayout.FileExists(DiskLogLayout.GetDestroyedPath(logDirectory)))
 				{
@@ -146,8 +147,7 @@ namespace BigRedProf.Data.Storage.Log
 					initialToken,
 					_faultHook
 				);
-				_stores[definition.LogId] = store;
-				RememberStore(definition.LogId, store);
+				entry.Stores[definition.LogId] = store;
 				ILogReplica replica = new DiskLogReplica(store, this);
 				return new ValueTask<ILogReplica>(replica);
 			}
@@ -216,14 +216,17 @@ namespace BigRedProf.Data.Storage.Log
 		)
 		{
 			store.Destroy();
-			lock(_gate)
+
+			RootRegistryEntry? entry = TryGetRegisteredRoot();
+			if(entry == null)
+				return;
+
+			lock(entry.Gate)
 			{
 				DiskLogStore? current;
-				if(_stores.TryGetValue(logId, out current) && object.ReferenceEquals(current, store))
-					_stores.Remove(logId);
+				if(entry.Stores.TryGetValue(logId, out current) && object.ReferenceEquals(current, store))
+					entry.Stores.Remove(logId);
 			}
-
-			ForgetStore(logId, store);
 		}
 		#endregion
 
@@ -242,45 +245,28 @@ namespace BigRedProf.Data.Storage.Log
 		#region private methods
 		private DiskLogStore GetOrRecoverStore(Guid logId)
 		{
-			lock(_gate)
+			RootRegistryEntry entry = GetRegisteredRoot();
+			lock(entry.Gate)
 			{
-				DiskLogStore? existing;
-				if(_stores.TryGetValue(logId, out existing) && existing != null)
-					return existing;
-			}
+				ThrowIfDisposed();
 
-			DiskLogStore? shared = FindSharedStore(logId);
-			if(shared != null)
-			{
-				lock(_gate)
+				DiskLogStore? existing;
+				if(entry.Stores.TryGetValue(logId, out existing) && existing != null)
+					return existing;
+
+				string logDirectory = DiskLogLayout.GetLogDirectory(_rootDirectory, logId);
+				if(!DiskLogLayout.DirectoryExists(logDirectory)
+					|| DiskLogLayout.FileExists(DiskLogLayout.GetDestroyedPath(logDirectory)))
 				{
-					_stores[logId] = shared;
+					throw new LogInvalidRangeException(
+						"No replica with this log ID exists at this location."
+					);
 				}
 
-				return shared;
+				DiskLogStore recovered = DiskLogStore.Recover(logDirectory, _faultHook);
+				entry.Stores[logId] = recovered;
+				return recovered;
 			}
-
-			string logDirectory = DiskLogLayout.GetLogDirectory(_rootDirectory, logId);
-			if(!DiskLogLayout.DirectoryExists(logDirectory)
-				|| DiskLogLayout.FileExists(DiskLogLayout.GetDestroyedPath(logDirectory)))
-			{
-				throw new LogInvalidRangeException(
-					"No replica with this log ID exists at this location."
-				);
-			}
-
-			DiskLogStore recovered = DiskLogStore.Recover(logDirectory, _faultHook);
-			lock(_gate)
-			{
-				DiskLogStore? raced;
-				if(_stores.TryGetValue(logId, out raced) && raced != null)
-					return raced;
-
-				_stores[logId] = recovered;
-			}
-
-			RememberStore(logId, recovered);
-			return recovered;
 		}
 
 		private void EnsureRoot()
@@ -351,7 +337,12 @@ namespace BigRedProf.Data.Storage.Log
 				if(entry.RefCount > 0)
 					return;
 
-				toClose = new List<DiskLogStore>(entry.Stores.Values);
+				lock(entry.Gate)
+				{
+					toClose = new List<DiskLogStore>(entry.Stores.Values);
+					entry.Stores.Clear();
+				}
+
 				Registry.Remove(_rootDirectory);
 			}
 
@@ -362,39 +353,18 @@ namespace BigRedProf.Data.Storage.Log
 				toClose[i].Close();
 		}
 
-		private void RememberStore(
-			Guid logId,
-			DiskLogStore store
-		)
+		private RootRegistryEntry GetRegisteredRoot()
 		{
-			lock(RegistryGate)
+			RootRegistryEntry? entry = TryGetRegisteredRoot();
+			if(entry == null)
 			{
-				RootRegistryEntry? entry;
-				if(!Registry.TryGetValue(_rootDirectory, out entry) || entry == null)
-					return;
-
-				entry.Stores[logId] = store;
+				throw new ObjectDisposedException(nameof(DiskLogProvider));
 			}
+
+			return entry;
 		}
 
-		private void ForgetStore(
-			Guid logId,
-			DiskLogStore store
-		)
-		{
-			lock(RegistryGate)
-			{
-				RootRegistryEntry? entry;
-				if(!Registry.TryGetValue(_rootDirectory, out entry) || entry == null)
-					return;
-
-				DiskLogStore? current;
-				if(entry.Stores.TryGetValue(logId, out current) && object.ReferenceEquals(current, store))
-					entry.Stores.Remove(logId);
-			}
-		}
-
-		private DiskLogStore? FindSharedStore(Guid logId)
+		private RootRegistryEntry? TryGetRegisteredRoot()
 		{
 			lock(RegistryGate)
 			{
@@ -402,12 +372,44 @@ namespace BigRedProf.Data.Storage.Log
 				if(!Registry.TryGetValue(_rootDirectory, out entry) || entry == null)
 					return null;
 
-				DiskLogStore? store;
-				if(entry.Stores.TryGetValue(logId, out store))
-					return store;
-
-				return null;
+				return entry;
 			}
+		}
+
+		private static string CanonicalizeRootDirectory(string rootDirectory)
+		{
+			string fullPath = Path.GetFullPath(rootDirectory);
+			return TrimEndingDirectorySeparator(fullPath);
+		}
+
+		/// <summary>
+		/// Trims trailing directory separators while preserving roots such as
+		/// <c>/</c> and <c>C:\</c>. <c>Path.TrimEndingDirectorySeparator</c> is
+		/// not available on netstandard2.1.
+		/// </summary>
+		private static string TrimEndingDirectorySeparator(string path)
+		{
+			if(string.IsNullOrEmpty(path))
+				return path;
+
+			string root = Path.GetPathRoot(path) ?? string.Empty;
+			if(path.Length <= root.Length)
+				return path;
+
+			int end = path.Length;
+			while(end > root.Length && IsDirectorySeparator(path[end - 1]))
+				end--;
+
+			if(end == path.Length)
+				return path;
+
+			return path.Substring(0, end);
+		}
+
+		private static bool IsDirectorySeparator(char value)
+		{
+			return value == Path.DirectorySeparatorChar
+				|| value == Path.AltDirectorySeparatorChar;
 		}
 
 		private static void DeleteLogDirectory(string logDirectory)
@@ -432,12 +434,14 @@ namespace BigRedProf.Data.Storage.Log
 			#region constructors
 			public RootRegistryEntry()
 			{
+				Gate = new object();
 				Stores = new Dictionary<Guid, DiskLogStore>();
 				RefCount = 0;
 			}
 			#endregion
 
 			#region fields
+			public readonly object Gate;
 			public readonly Dictionary<Guid, DiskLogStore> Stores;
 			public int RefCount;
 			#endregion

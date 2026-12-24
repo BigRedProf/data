@@ -1,0 +1,326 @@
+using BigRedProf.Data.Core;
+using BigRedProf.Data.Storage.Log;
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace BigRedProf.Data.Storage.Test.Log.Disk
+{
+	public class DiskLogRegistryTests
+	{
+		#region registry tests
+		[Fact]
+		public async Task TrailingSeparatorSharesExclusiveWriterOwnership()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog firstLog = await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					8,
+					LogTestHelpers.EmptyToken()
+				);
+
+				string trailingRoot = harness.RootDirectory + Path.DirectorySeparatorChar;
+				using(DiskLogProvider secondProvider = new DiskLogProvider(trailingRoot))
+				{
+					Assert.Equal(
+						harness.Provider.RootDirectory,
+						secondProvider.RootDirectory
+					);
+
+					ILog secondLog = await secondProvider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+					await using(ILogWriter firstWriter = await firstLog.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+					{
+						Assert.Equal(3, await firstWriter.AppendAsync(new Code("111")));
+
+						await Assert.ThrowsAsync<LogWriterBusyException>(
+							async () =>
+							{
+								await secondLog.OpenWriterAsync(LogTestHelpers.EmptyToken());
+							}
+						);
+					}
+
+					ILogReplica replica = ((LogHandle)secondLog).Replica;
+					Assert.Equal(3, await secondLog.GetCommittedBitLengthAsync());
+					Assert.Equal(new Code("111"), await replica.ReadExactlyAsync(0, 3));
+				}
+			}
+		}
+
+		[Fact]
+		public async Task EquivalentRelativeAndRepeatedSeparatorRootsShareTheRegistry()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					8,
+					LogTestHelpers.EmptyToken()
+				);
+
+				string dottedRoot = Path.Combine(harness.RootDirectory, ".", "nested", "..");
+				string repeatedRoot = harness.RootDirectory
+					+ Path.DirectorySeparatorChar
+					+ Path.DirectorySeparatorChar;
+
+				using(DiskLogProvider dottedProvider = new DiskLogProvider(dottedRoot))
+				using(DiskLogProvider repeatedProvider = new DiskLogProvider(repeatedRoot))
+				{
+					Assert.Equal(harness.Provider.RootDirectory, dottedProvider.RootDirectory);
+					Assert.Equal(harness.Provider.RootDirectory, repeatedProvider.RootDirectory);
+
+					ILog first = await harness.Provider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+					ILog second = await dottedProvider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+					await using(ILogWriter writer = await first.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+					{
+						await Assert.ThrowsAsync<LogWriterBusyException>(
+							async () =>
+							{
+								await second.OpenWriterAsync(LogTestHelpers.EmptyToken());
+							}
+						);
+					}
+				}
+			}
+		}
+
+		[Fact]
+		public async Task ConcurrentOpensRecoverOneSharedStoreAndExclusiveWriter()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					8,
+					LogTestHelpers.EmptyToken()
+				);
+
+				await using(ILogWriter seed = await (await harness.Provider.OpenLogAsync(LogTestHelpers.PrimaryLogId)).OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					Assert.Equal(3, await seed.AppendAsync(new Code("111")));
+				}
+
+				harness.Reopen();
+				harness.Provider.Dispose();
+
+				using(DiskLogProvider firstProvider = new DiskLogProvider(harness.RootDirectory))
+				using(DiskLogProvider secondProvider = new DiskLogProvider(harness.RootDirectory))
+				{
+					Task<ILogReplica> firstOpen = Task.Run(
+						() => firstProvider.OpenAsync(LogTestHelpers.PrimaryLogId).AsTask()
+					);
+					Task<ILogReplica> secondOpen = Task.Run(
+						() => secondProvider.OpenAsync(LogTestHelpers.PrimaryLogId).AsTask()
+					);
+
+					ILogReplica firstReplica = await firstOpen;
+					ILogReplica secondReplica = await secondOpen;
+
+					Assert.Same(
+						((DiskLogReplica)firstReplica).Store,
+						((DiskLogReplica)secondReplica).Store
+					);
+
+					IProviderWriter firstWriter = await firstReplica.AcquireWriterAsync(
+						LogTestHelpers.EmptyToken()
+					);
+					await Assert.ThrowsAsync<LogWriterBusyException>(
+						async () =>
+						{
+							await secondReplica.AcquireWriterAsync(LogTestHelpers.EmptyToken());
+						}
+					);
+
+					Assert.Equal(
+						6,
+						await firstWriter.AppendAsync(
+							LogTestHelpers.EmptyToken(),
+							3,
+							new Code("000")
+						)
+					);
+					await firstWriter.DisposeAsync();
+
+					Assert.Equal(new Code("111000"), await firstReplica.ReadExactlyAsync(0, 6));
+					Assert.Equal(new Code("111000"), await secondReplica.ReadExactlyAsync(0, 6));
+				}
+
+				harness.Reopen();
+			}
+		}
+
+		[Fact]
+		public async Task ConcurrentCreatesAdmitOnlyOneReplica()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				using(DiskLogProvider firstProvider = new DiskLogProvider(harness.RootDirectory))
+				using(DiskLogProvider secondProvider = new DiskLogProvider(harness.RootDirectory))
+				{
+					LogDefinition definition = LogTestHelpers.CreateDefinition(
+						LogTestHelpers.PrimaryLogId,
+						8
+					);
+
+					Task<ILogReplica> firstCreate = Task.Run(
+						() => firstProvider.CreateAsync(
+							definition,
+							LogTestHelpers.EmptyToken()
+						).AsTask()
+					);
+					Task<ILogReplica> secondCreate = Task.Run(
+						() => secondProvider.CreateAsync(
+							definition,
+							LogTestHelpers.EmptyToken()
+						).AsTask()
+					);
+
+					int successCount = 0;
+					int collisionCount = 0;
+					ILogReplica? created = null;
+
+					try
+					{
+						created = await firstCreate;
+						successCount++;
+					}
+					catch(ArgumentException)
+					{
+						collisionCount++;
+					}
+
+					try
+					{
+						ILogReplica second = await secondCreate;
+						successCount++;
+						created = second;
+					}
+					catch(ArgumentException)
+					{
+						collisionCount++;
+					}
+
+					Assert.Equal(1, successCount);
+					Assert.Equal(1, collisionCount);
+					Assert.NotNull(created);
+					Assert.Equal(0, await created.GetCommittedBitLengthAsync());
+				}
+			}
+		}
+
+		[Fact]
+		public async Task DestroyAndRecreateAreVisibleToASecondProvider()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog created = await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					8,
+					LogTestHelpers.EmptyToken()
+				);
+				await using(ILogWriter writer = await created.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					await writer.AppendAsync(new Code("101"));
+				}
+
+				using(DiskLogProvider secondProvider = new DiskLogProvider(harness.RootDirectory))
+				{
+					ILogReplica firstHandle = ((LogHandle)created).Replica;
+					ILog secondOpened = await secondProvider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+					ILogReplica secondHandleBeforeDestroy = ((LogHandle)secondOpened).Replica;
+					Assert.Equal(3, await secondHandleBeforeDestroy.GetCommittedBitLengthAsync());
+
+					await firstHandle.DestroyAsync();
+
+					await Assert.ThrowsAsync<LogDestroyedException>(
+						async () =>
+						{
+							await secondHandleBeforeDestroy.GetCommittedBitLengthAsync();
+						}
+					);
+
+					LogDefinition definition = LogTestHelpers.CreateDefinition(
+						LogTestHelpers.PrimaryLogId,
+						8
+					);
+					ILog replacementFromSecond = await secondProvider.CreateLogAsync(
+						definition,
+						LogTestHelpers.EmptyToken()
+					);
+					Assert.Equal(0, await replacementFromSecond.GetCommittedBitLengthAsync());
+
+					ILog freshFromSecond = await secondProvider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+					Assert.Equal(0, await freshFromSecond.GetCommittedBitLengthAsync());
+
+					ILog freshFromFirst = await harness.Provider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+					Assert.Equal(0, await freshFromFirst.GetCommittedBitLengthAsync());
+
+					await Assert.ThrowsAsync<LogDestroyedException>(
+						async () =>
+						{
+							await firstHandle.GetCommittedBitLengthAsync();
+						}
+					);
+					await Assert.ThrowsAsync<LogDestroyedException>(
+						async () =>
+						{
+							await secondHandleBeforeDestroy.GetCommittedBitLengthAsync();
+						}
+					);
+				}
+			}
+		}
+
+		[Fact]
+		public async Task ConcurrentDestroyLeavesTheReplicaUnavailableToBothProviders()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog created = await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					8,
+					LogTestHelpers.EmptyToken()
+				);
+
+				using(DiskLogProvider secondProvider = new DiskLogProvider(harness.RootDirectory))
+				{
+					ILogReplica firstHandle = ((LogHandle)created).Replica;
+					ILogReplica secondHandle = await secondProvider.OpenAsync(LogTestHelpers.PrimaryLogId);
+
+					Task firstDestroy = Task.Run(() => firstHandle.DestroyAsync().AsTask());
+					Task secondDestroy = Task.Run(() => secondHandle.DestroyAsync().AsTask());
+					await Task.WhenAll(firstDestroy, secondDestroy);
+
+					await Assert.ThrowsAsync<LogDestroyedException>(
+						async () =>
+						{
+							await firstHandle.GetCommittedBitLengthAsync();
+						}
+					);
+					await Assert.ThrowsAsync<LogDestroyedException>(
+						async () =>
+						{
+							await secondHandle.GetCommittedBitLengthAsync();
+						}
+					);
+
+					await Assert.ThrowsAsync<LogInvalidRangeException>(
+						async () =>
+						{
+							await harness.Provider.OpenAsync(LogTestHelpers.PrimaryLogId);
+						}
+					);
+					await Assert.ThrowsAsync<LogInvalidRangeException>(
+						async () =>
+						{
+							await secondProvider.OpenAsync(LogTestHelpers.PrimaryLogId);
+						}
+					);
+				}
+			}
+		}
+		#endregion
+	}
+}
