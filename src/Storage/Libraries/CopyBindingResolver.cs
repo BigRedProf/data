@@ -17,7 +17,7 @@ namespace BigRedProf.Data.Storage.Libraries
 		#region fields
 		private readonly object _gate;
 		private readonly LibraryCatalog _catalog;
-		private readonly Dictionary<string, CopyBinding> _bindings;
+		private readonly Dictionary<string, Dictionary<string, CopyBinding>> _bindings;
 		private readonly Dictionary<string, string> _defaults;
 		#endregion
 
@@ -33,7 +33,7 @@ namespace BigRedProf.Data.Storage.Libraries
 
 			_gate = new object();
 			_catalog = catalog;
-			_bindings = new Dictionary<string, CopyBinding>(StringComparer.Ordinal);
+			_bindings = new Dictionary<string, Dictionary<string, CopyBinding>>(StringComparer.Ordinal);
 			_defaults = new Dictionary<string, string>(StringComparer.Ordinal);
 		}
 		#endregion
@@ -51,8 +51,14 @@ namespace BigRedProf.Data.Storage.Libraries
 
 			lock(_gate)
 			{
-				string key = MakeKey(binding.ChronicleId, binding.CopyId);
-				if(_bindings.ContainsKey(key))
+				Dictionary<string, CopyBinding>? copies;
+				if(!_bindings.TryGetValue(binding.ChronicleId, out copies) || copies == null)
+				{
+					copies = new Dictionary<string, CopyBinding>(StringComparer.Ordinal);
+					_bindings.Add(binding.ChronicleId, copies);
+				}
+
+				if(copies.ContainsKey(binding.CopyId))
 				{
 					throw new LibraryDuplicateRegistrationException(
 						"Copy '" + binding.CopyId + "' is already registered for Chronicle '"
@@ -74,7 +80,7 @@ namespace BigRedProf.Data.Storage.Libraries
 					_defaults.Add(binding.ChronicleId, binding.CopyId);
 				}
 
-				_bindings.Add(key, binding);
+				copies.Add(binding.CopyId, binding);
 			}
 		}
 
@@ -106,15 +112,13 @@ namespace BigRedProf.Data.Storage.Libraries
 
 			lock(_gate)
 			{
-				List<CopyBinding> copies = new List<CopyBinding>();
-				foreach(KeyValuePair<string, CopyBinding> pair in _bindings)
-				{
-					if(string.Equals(pair.Value.ChronicleId, chronicleId, StringComparison.Ordinal))
-						copies.Add(pair.Value);
-				}
+				Dictionary<string, CopyBinding>? copies;
+				if(!_bindings.TryGetValue(chronicleId, out copies) || copies == null)
+					return Array.Empty<CopyBinding>();
 
-				copies.Sort(CompareCopiesByCopyId);
-				return copies.ToArray();
+				List<CopyBinding> listed = new List<CopyBinding>(copies.Values);
+				listed.Sort(CompareCopiesByCopyId);
+				return listed.ToArray();
 			}
 		}
 
@@ -133,7 +137,7 @@ namespace BigRedProf.Data.Storage.Libraries
 				CopyBinding binding = GetCopyUnlocked(chronicleId, copyId);
 				ClearDefaultUnlocked(chronicleId);
 				_defaults[chronicleId] = copyId;
-				_bindings[MakeKey(chronicleId, copyId)] = binding.WithDefault(true);
+				_bindings[chronicleId][copyId] = binding.WithDefault(true);
 			}
 		}
 
@@ -169,7 +173,7 @@ namespace BigRedProf.Data.Storage.Libraries
 			{
 				CopyBinding binding = GetCopyUnlocked(chronicleId, copyId);
 				CopyBinding updated = binding.WithMetadata(binding.Metadata.WithOffline(offline));
-				_bindings[MakeKey(chronicleId, copyId)] = updated;
+				_bindings[chronicleId][copyId] = updated;
 			}
 		}
 
@@ -196,7 +200,7 @@ namespace BigRedProf.Data.Storage.Libraries
 			lock(_gate)
 			{
 				CopyBinding binding = GetCopyUnlocked(chronicleId, copyId);
-				_bindings[MakeKey(chronicleId, copyId)] = binding.WithRefs(logRef, vaultRef);
+				_bindings[chronicleId][copyId] = binding.WithRefs(logRef, vaultRef);
 			}
 		}
 
@@ -264,7 +268,13 @@ namespace BigRedProf.Data.Storage.Libraries
 		{
 			lock(_gate)
 			{
-				List<CopyBinding> copies = new List<CopyBinding>(_bindings.Values);
+				List<CopyBinding> copies = new List<CopyBinding>();
+				foreach(KeyValuePair<string, Dictionary<string, CopyBinding>> chroniclePair in _bindings)
+				{
+					foreach(KeyValuePair<string, CopyBinding> copyPair in chroniclePair.Value)
+						copies.Add(copyPair.Value);
+				}
+
 				copies.Sort(CompareCopiesByChronicleThenCopy);
 				return copies.ToArray();
 			}
@@ -315,14 +325,8 @@ namespace BigRedProf.Data.Storage.Libraries
 				if(_defaults.TryGetValue(chronicleId, out defaultCopyId) && defaultCopyId != null)
 					return defaultCopyId;
 
-				List<CopyBinding> copies = new List<CopyBinding>();
-				foreach(KeyValuePair<string, CopyBinding> pair in _bindings)
-				{
-					if(string.Equals(pair.Value.ChronicleId, chronicleId, StringComparison.Ordinal))
-						copies.Add(pair.Value);
-				}
-
-				if(copies.Count == 0)
+				Dictionary<string, CopyBinding>? copies;
+				if(!_bindings.TryGetValue(chronicleId, out copies) || copies == null || copies.Count == 0)
 				{
 					throw new LibraryNotFoundException(
 						"No copies are registered for Chronicle '" + chronicleId + "'."
@@ -330,7 +334,10 @@ namespace BigRedProf.Data.Storage.Libraries
 				}
 
 				if(copies.Count == 1)
-					return copies[0].CopyId;
+				{
+					foreach(KeyValuePair<string, CopyBinding> pair in copies)
+						return pair.Value.CopyId;
+				}
 
 				throw new LibraryAmbiguousBindingException(
 					"Chronicle '" + chronicleId + "' has multiple copies and no configured default."
@@ -346,8 +353,14 @@ namespace BigRedProf.Data.Storage.Libraries
 			LibraryIdentifier.ValidateChronicleId(chronicleId, nameof(chronicleId));
 			LibraryIdentifier.Validate(copyId, nameof(copyId));
 
+			Dictionary<string, CopyBinding>? copies;
 			CopyBinding? binding;
-			if(!_bindings.TryGetValue(MakeKey(chronicleId, copyId), out binding) || binding == null)
+			if(
+				!_bindings.TryGetValue(chronicleId, out copies)
+				|| copies == null
+				|| !copies.TryGetValue(copyId, out binding)
+				|| binding == null
+			)
 			{
 				throw new LibraryNotFoundException(
 					"Copy '" + copyId + "' is not registered for Chronicle '" + chronicleId + "'."
@@ -364,18 +377,18 @@ namespace BigRedProf.Data.Storage.Libraries
 				return;
 
 			_defaults.Remove(chronicleId);
-			string key = MakeKey(chronicleId, existingDefault);
-			CopyBinding? binding;
-			if(_bindings.TryGetValue(key, out binding) && binding != null)
-				_bindings[key] = binding.WithDefault(false);
-		}
 
-		private static string MakeKey(
-			string chronicleId,
-			string copyId
-		)
-		{
-			return chronicleId + "\n" + copyId;
+			Dictionary<string, CopyBinding>? copies;
+			CopyBinding? binding;
+			if(
+				_bindings.TryGetValue(chronicleId, out copies)
+				&& copies != null
+				&& copies.TryGetValue(existingDefault, out binding)
+				&& binding != null
+			)
+			{
+				copies[existingDefault] = binding.WithDefault(false);
+			}
 		}
 
 		private static int CompareCopiesByCopyId(

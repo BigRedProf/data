@@ -231,7 +231,8 @@ namespace BigRedProf.Data.Storage.Libraries
 		{
 			IReadOnlyList<LibraryJsonValue> items = RequireArray(value, BindingsKey);
 			List<CopyBinding> bindings = new List<CopyBinding>();
-			HashSet<string> copyKeys = new HashSet<string>(StringComparer.Ordinal);
+			Dictionary<string, HashSet<string>> copyIdsByChronicle =
+				new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
 			HashSet<string> defaultChronicles = new HashSet<string>(StringComparer.Ordinal);
 
 			for(int i = 0; i < items.Count; ++i)
@@ -284,8 +285,14 @@ namespace BigRedProf.Data.Storage.Libraries
 					);
 				}
 
-				string copyKey = chronicleId + "\n" + copyId;
-				if(!copyKeys.Add(copyKey))
+				HashSet<string>? copyIds;
+				if(!copyIdsByChronicle.TryGetValue(chronicleId, out copyIds) || copyIds == null)
+				{
+					copyIds = new HashSet<string>(StringComparer.Ordinal);
+					copyIdsByChronicle.Add(chronicleId, copyIds);
+				}
+
+				if(!copyIds.Add(copyId))
 				{
 					throw new LibraryManifestException(
 						"Manifest contains duplicate copyId '" + copyId
