@@ -76,70 +76,72 @@ namespace BigRedProf.Data.Storage.Vault
 			int offsetIntoCurrentByte = 0;
 			long remaining = bitLength;
 
-			try
+			while (remaining > 0)
 			{
-				while (remaining > 0)
+				int chunkBitCount = remaining > ChunkBitCount ? ChunkBitCount : (int)remaining;
+				Code chunk;
+				try
 				{
-					int chunkBitCount = remaining > ChunkBitCount ? ChunkBitCount : (int)remaining;
-					Code chunk = source.ReadBits(chunkBitCount);
-					if (chunk.Length != chunkBitCount)
-					{
-						throw new VaultTransferException(
-							"The source returned fewer bits than requested."
-						);
-					}
+					chunk = source.ReadBits(chunkBitCount);
+				}
+				catch (EndOfStreamException exception)
+				{
+					throw new VaultTransferException(
+						"The source ended before the declared bit length.",
+						exception
+					);
+				}
+				catch (VaultException)
+				{
+					throw;
+				}
+				catch (Exception exception)
+				{
+					throw new VaultTransferException(
+						"The source transfer failed before the declared bit length.",
+						exception
+					);
+				}
 
-					for (int i = 0; i < chunk.Length; ++i)
-					{
-						if (chunk[i] == 1)
-							currentByte |= (byte)(1 << offsetIntoCurrentByte);
+				if (chunk.Length != chunkBitCount)
+				{
+					throw new VaultTransferException(
+						"The source returned fewer bits than requested."
+					);
+				}
 
-						++offsetIntoCurrentByte;
-						if (offsetIntoCurrentByte == 8)
+				for (int i = 0; i < chunk.Length; ++i)
+				{
+					if (chunk[i] == 1)
+						currentByte |= (byte)(1 << offsetIntoCurrentByte);
+
+					++offsetIntoCurrentByte;
+					if (offsetIntoCurrentByte == 8)
+					{
+						buffer[bufferedByteCount] = currentByte;
+						++bufferedByteCount;
+						currentByte = 0;
+						offsetIntoCurrentByte = 0;
+
+						if (bufferedByteCount == buffer.Length)
 						{
-							buffer[bufferedByteCount] = currentByte;
-							++bufferedByteCount;
-							currentByte = 0;
-							offsetIntoCurrentByte = 0;
-
-							if (bufferedByteCount == buffer.Length)
-							{
-								FlushPackedBuffer(destination, buffer, bufferedByteCount, onPackedBytes);
-								bufferedByteCount = 0;
-							}
+							FlushPackedBuffer(destination, buffer, bufferedByteCount, onPackedBytes);
+							bufferedByteCount = 0;
 						}
 					}
-
-					remaining -= chunkBitCount;
 				}
 
-				if (offsetIntoCurrentByte != 0)
-				{
-					buffer[bufferedByteCount] = currentByte;
-					++bufferedByteCount;
-				}
+				remaining -= chunkBitCount;
+			}
 
-				if (bufferedByteCount > 0)
-					FlushPackedBuffer(destination, buffer, bufferedByteCount, onPackedBytes);
-			}
-			catch (EndOfStreamException exception)
+			if (offsetIntoCurrentByte != 0)
 			{
-				throw new VaultTransferException(
-					"The source ended before the declared bit length.",
-					exception
-				);
+				buffer[bufferedByteCount] = currentByte;
+				++bufferedByteCount;
 			}
-			catch (VaultException)
-			{
-				throw;
-			}
-			catch (Exception exception)
-			{
-				throw new VaultTransferException(
-					"The source transfer failed before the declared bit length.",
-					exception
-				);
-			}
+
+			if (bufferedByteCount > 0)
+				FlushPackedBuffer(destination, buffer, bufferedByteCount, onPackedBytes);
 		}
 
 		/// <summary>
@@ -182,6 +184,10 @@ namespace BigRedProf.Data.Storage.Vault
 					readByteCount = ReadFull(source, buffer, chunkByteCount);
 				}
 				catch (IOException)
+				{
+					throw;
+				}
+				catch (UnauthorizedAccessException)
 				{
 					throw;
 				}
