@@ -2,6 +2,7 @@ using BigRedProf.Data.Core;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -19,7 +20,9 @@ namespace BigRedProf.Data.Storage.Log
 	///
 	/// Scope: one process should own a given root. In-process callers share
 	/// replica stores through a process-wide registry keyed by the canonical
-	/// root path. Multi-process sharing of one root is unsupported; there is no
+	/// root path. Default Windows volumes fold those keys with
+	/// <see cref="StringComparer.OrdinalIgnoreCase"/>; other platforms keep
+	/// ordinal case. Multi-process sharing of one root is unsupported; there is no
 	/// lock file or distributed fencing. Registry, root, and store locks are
 	/// acquired only in that order. Retired stores are fenced closed before
 	/// the root registry entry is removed, so a concurrent reopen cannot
@@ -34,7 +37,7 @@ namespace BigRedProf.Data.Storage.Log
 		#region static fields
 		private static readonly object RegistryGate = new object();
 		private static readonly Dictionary<string, RootRegistryEntry> Registry =
-			new Dictionary<string, RootRegistryEntry>(StringComparer.Ordinal);
+			new Dictionary<string, RootRegistryEntry>(GetRootPathComparer());
 
 		/// <summary>
 		/// Test seam invoked immediately before a provider waits for the registry lock.
@@ -241,6 +244,32 @@ namespace BigRedProf.Data.Storage.Log
 				if(entry.Stores.TryGetValue(logId, out current) && object.ReferenceEquals(current, store))
 					entry.Stores.Remove(logId);
 			}
+		}
+
+		/// <summary>
+		/// Returns the comparer used for process-wide root registry keys.
+		/// Default Windows volumes are case-insensitive; other platforms keep
+		/// ordinal case. This does not probe per-directory NTFS or APFS flags.
+		/// </summary>
+		/// <param name="isWindows">True to fold case as default Windows volumes do.</param>
+		/// <returns>The root path comparer.</returns>
+		internal static StringComparer GetRootPathComparer(bool isWindows)
+		{
+			if(isWindows)
+				return StringComparer.OrdinalIgnoreCase;
+
+			return StringComparer.Ordinal;
+		}
+
+		/// <summary>
+		/// Returns the comparer for the current operating system.
+		/// </summary>
+		/// <returns>The root path comparer.</returns>
+		internal static StringComparer GetRootPathComparer()
+		{
+			return GetRootPathComparer(
+				RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+			);
 		}
 		#endregion
 

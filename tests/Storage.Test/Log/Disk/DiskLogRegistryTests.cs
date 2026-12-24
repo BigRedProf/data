@@ -1,7 +1,9 @@
 using BigRedProf.Data.Core;
 using BigRedProf.Data.Storage.Log;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -83,6 +85,112 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 						);
 					}
 				}
+			}
+		}
+
+		[Fact]
+		public void WindowsRootPathComparerFoldsCaseAliases()
+		{
+			StringComparer comparer = DiskLogProvider.GetRootPathComparer(true);
+			Assert.Same(StringComparer.OrdinalIgnoreCase, comparer);
+
+			Dictionary<string, string> registry = new Dictionary<string, string>(comparer);
+			registry[@"C:\Data"] = "windows-root";
+			registry["/tmp/brp-disk-log-case/Data"] = "unix-root";
+
+			Assert.True(registry.ContainsKey(@"C:\data"));
+			Assert.Equal("windows-root", registry[@"c:\DATA"]);
+			Assert.True(registry.ContainsKey("/tmp/brp-disk-log-case/data"));
+			Assert.Equal("unix-root", registry["/tmp/brp-disk-log-case/DATA"]);
+			Assert.Equal(2, registry.Count);
+		}
+
+		[Fact]
+		public void NonWindowsRootPathComparerKeepsCaseDistinct()
+		{
+			StringComparer comparer = DiskLogProvider.GetRootPathComparer(false);
+			Assert.Same(StringComparer.Ordinal, comparer);
+
+			Dictionary<string, string> registry = new Dictionary<string, string>(comparer);
+			registry[@"C:\Data"] = "windows-root";
+			registry["/tmp/brp-disk-log-case/Data"] = "unix-root";
+
+			Assert.False(registry.ContainsKey(@"C:\data"));
+			Assert.False(registry.ContainsKey("/tmp/brp-disk-log-case/data"));
+			Assert.Equal(2, registry.Count);
+
+			if(!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+				Assert.Same(StringComparer.Ordinal, DiskLogProvider.GetRootPathComparer());
+		}
+
+		[Fact]
+		public async Task CaseDifferingLinuxRootsRemainIndependentStores()
+		{
+			if(RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+				return;
+
+			string parent = Path.Combine(
+				Path.GetTempPath(),
+				"brp-disk-log-case-roots"
+			);
+			string upperRoot = Path.Combine(parent, "Data");
+			string lowerRoot = Path.Combine(parent, "data");
+
+			if(Directory.Exists(parent))
+				Directory.Delete(parent, true);
+
+			Directory.CreateDirectory(upperRoot);
+			Directory.CreateDirectory(lowerRoot);
+
+			try
+			{
+				Assert.True(Directory.Exists(upperRoot));
+				Assert.True(Directory.Exists(lowerRoot));
+				Assert.NotEqual(
+					Path.GetFullPath(upperRoot),
+					Path.GetFullPath(lowerRoot)
+				);
+
+				using(DiskLogProvider upperProvider = new DiskLogProvider(upperRoot))
+				using(DiskLogProvider lowerProvider = new DiskLogProvider(lowerRoot))
+				{
+					Assert.NotEqual(
+						upperProvider.RootDirectory,
+						lowerProvider.RootDirectory
+					);
+
+					LogDefinition definition = LogTestHelpers.CreateDefinition(
+						LogTestHelpers.PrimaryLogId,
+						8
+					);
+					ILog upperLog = await upperProvider.CreateLogAsync(
+						definition,
+						LogTestHelpers.EmptyToken()
+					);
+					ILog lowerLog = await lowerProvider.CreateLogAsync(
+						definition,
+						LogTestHelpers.EmptyToken()
+					);
+
+					await using(ILogWriter upperWriter = await upperLog.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+					{
+						await using(ILogWriter lowerWriter = await lowerLog.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+						{
+							Assert.Equal(3, await upperWriter.AppendAsync(new Code("111")));
+							Assert.Equal(3, await lowerWriter.AppendAsync(new Code("000")));
+						}
+					}
+
+					ILogReplica upperReplica = ((LogHandle)upperLog).Replica;
+					ILogReplica lowerReplica = ((LogHandle)lowerLog).Replica;
+					Assert.Equal(new Code("111"), await upperReplica.ReadExactlyAsync(0, 3));
+					Assert.Equal(new Code("000"), await lowerReplica.ReadExactlyAsync(0, 3));
+				}
+			}
+			finally
+			{
+				if(Directory.Exists(parent))
+					Directory.Delete(parent, true);
 			}
 		}
 
