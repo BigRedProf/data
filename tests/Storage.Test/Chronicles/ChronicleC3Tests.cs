@@ -1,0 +1,383 @@
+using BigRedProf.Data.Core;
+using BigRedProf.Data.Storage.Chronicles;
+using BigRedProf.Data.Storage.Log;
+using BigRedProf.Data.Storage.Vault;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+using VaultStore = BigRedProf.Data.Storage.Vault.Vault;
+
+namespace BigRedProf.Data.Storage.Test.Chronicles
+{
+	public class ChronicleC3Tests
+	{
+		#region managed-copy inventory
+		[Fact]
+		public async Task InventoryDistinguishesUnverifiedFromDamagedAndOnlineAndTracksRehearsals()
+		{
+			MemoryLogProvider logProvider = new MemoryLogProvider();
+			ILog log = await ChronicleTestHelpers.CreateLogAsync(
+				logProvider,
+				ChronicleTestHelpers.PrimaryLogId
+			);
+			IPiedPiper piedPiper = ChronicleTestHelpers.CreatePiedPiper();
+			ChronicleBookmark bookmark;
+			await using(Chronicle chronicle = await Chronicle.CreateAsync(
+				log,
+				piedPiper,
+				ChronicleTestHelpers.EmptyToken()
+			))
+			{
+				bookmark = await chronicle.GetTailBookmarkAsync();
+			}
+
+			MediaManagedCopyInventory inventory = new MediaManagedCopyInventory();
+			Guid offlineArchive = new Guid("c3c30000-0000-4000-8000-000000000001");
+			Guid damagedFollower = new Guid("c3c30000-0000-4000-8000-000000000002");
+			Guid healthyFollower = new Guid("c3c30000-0000-4000-8000-000000000003");
+
+			inventory.Register(
+				new MediaManagedCopy(offlineArchive, false, "external-drive")
+					.WithRole(MediaManagedCopyRole.Archive)
+			);
+			inventory.Register(
+				new MediaManagedCopy(damagedFollower, true, "omaha")
+					.WithRole(MediaManagedCopyRole.Follower)
+			);
+			inventory.Register(
+				new MediaManagedCopy(healthyFollower, true, "love")
+					.WithRole(MediaManagedCopyRole.Follower)
+			);
+
+			// Offline, never verified: distinct from a verified failure.
+			Assert.Equal(
+				MediaManagedCopyAvailability.Unverified,
+				inventory.Get(offlineArchive).Availability
+			);
+
+			DateTimeOffset checkedAt = new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
+			inventory.RecordIntegrityResult(damagedFollower, bookmark, checkedAt, false);
+			inventory.RecordIntegrityResult(healthyFollower, bookmark, checkedAt, true);
+
+			Assert.Equal(MediaManagedCopyAvailability.Damaged, inventory.Get(damagedFollower).Availability);
+			Assert.Equal(MediaManagedCopyAvailability.Online, inventory.Get(healthyFollower).Availability);
+
+			inventory.RecordRestoreRehearsal(healthyFollower, checkedAt, true);
+			Assert.True(inventory.Get(healthyFollower).LastRestoreRehearsalSucceeded);
+			Assert.Equal(MediaManagedCopyRole.Follower, inventory.Get(healthyFollower).Role);
+			Assert.Equal(3, inventory.List().Count);
+
+			Assert.Throws<ArgumentException>(
+				() => inventory.Register(new MediaManagedCopy(healthyFollower, true, "duplicate"))
+			);
+		}
+		#endregion
+
+		#region catalog-less copy, resume and two positions
+		[Fact]
+		public async Task ResumeAfterInterruptedCopyMatchesFullCopyAndTwoPositionsVerifyIndependently()
+		{
+			Guid logId = new Guid("c3c30000-0000-4000-8000-000000000010");
+			MemoryLogProvider sourceProvider = new MemoryLogProvider();
+			ILog sourceLog = await ChronicleTestHelpers.CreateLogAsync(sourceProvider, logId);
+			IPiedPiper piedPiper = ChronicleTestHelpers.CreatePiedPiper();
+
+			await using(Chronicle source = await Chronicle.CreateAsync(
+				sourceLog,
+				piedPiper,
+				ChronicleTestHelpers.EmptyToken(),
+				ChronicleConstants.DefaultMediaResourceHistoryToken,
+				ChronicleTestHelpers.GameAndCrowdDefinitions()
+			))
+			{
+				await PublishGameAsync(source, 1);
+				ChronicleBookmark afterFirst = await source.GetTailBookmarkAsync();
+				await PublishGameAsync(source, 2);
+				await PublishGameAsync(source, 3);
+				ChronicleBookmark sourceTail = await source.GetTailBookmarkAsync();
+
+				// Copy 1: a follower that stops partway (catalog-less; no Library involved).
+				MemoryLogProvider copy1Provider = new MemoryLogProvider();
+				ILog copy1Log = await ChronicleTestHelpers.CreateLogAsync(
+					copy1Provider,
+					logId,
+					ChronicleTestHelpers.WriterTokenA()
+				);
+
+				await using(ILogWriter copy1Writer = await copy1Log.OpenWriterAsync(
+					ChronicleTestHelpers.WriterTokenA()
+				))
+				{
+					ChronicleCopyProgress interrupted = await ChronicleHistoryCopier.CopyAsync(
+						source,
+						copy1Writer,
+						0,
+						afterFirst
+					);
+					// Genesis plus the first Game transaction.
+					Assert.Equal(2, interrupted.TransactionsCopied);
+					Assert.Equal(afterFirst.BitOffset, interrupted.CopiedThroughBitOffset);
+
+					ChronicleCopyProgress resumed = await ChronicleHistoryCopier.CopyAsync(
+						source,
+						copy1Writer,
+						interrupted.CopiedThroughBitOffset,
+						null
+					);
+					Assert.Equal(2, resumed.TransactionsCopied);
+					Assert.Equal(sourceTail.BitOffset, resumed.CopiedThroughBitOffset);
+
+					LogBookmark copy1Bookmark = await copy1Log.Integrity.GetBookmarkAsync(
+						resumed.CopiedThroughBitOffset
+					);
+					Assert.Equal(sourceTail.LogBookmark, copy1Bookmark);
+
+					// Resuming again once caught up copies nothing and causes no duplication.
+					ChronicleCopyProgress repeated = await ChronicleHistoryCopier.CopyAsync(
+						source,
+						copy1Writer,
+						resumed.CopiedThroughBitOffset,
+						null
+					);
+					Assert.Equal(0, repeated.TransactionsCopied);
+				}
+
+				// Copy 2: an independent copy stopped at the earlier position only.
+				MemoryLogProvider copy2Provider = new MemoryLogProvider();
+				ILog copy2Log = await ChronicleTestHelpers.CreateLogAsync(
+					copy2Provider,
+					logId,
+					ChronicleTestHelpers.WriterTokenB()
+				);
+
+				await using(ILogWriter copy2Writer = await copy2Log.OpenWriterAsync(
+					ChronicleTestHelpers.WriterTokenB()
+				))
+				{
+					ChronicleCopyProgress copy2Progress = await ChronicleHistoryCopier.CopyAsync(
+						source,
+						copy2Writer,
+						0,
+						afterFirst
+					);
+					Assert.Equal(afterFirst.BitOffset, copy2Progress.CopiedThroughBitOffset);
+				}
+
+				// Two copies of the same Chronicle, at different positions, each verifies
+				// independently against its own recorded boundary.
+				LogBookmark copy1Tail = await copy1Log.Integrity.GetBookmarkAsync(sourceTail.BitOffset);
+				LogBookmark copy2Tail = await copy2Log.Integrity.GetBookmarkAsync(afterFirst.BitOffset);
+				Assert.NotEqual(copy1Tail.BitOffset, copy2Tail.BitOffset);
+				Assert.Equal(sourceTail.LogBookmark, copy1Tail);
+				Assert.Equal(afterFirst.LogBookmark, copy2Tail);
+
+				MediaManagedCopyInventory inventory = new MediaManagedCopyInventory();
+				Guid copy1Id = new Guid("c3c30000-0000-4000-8000-000000000011");
+				Guid copy2Id = new Guid("c3c30000-0000-4000-8000-000000000012");
+				inventory.Register(new MediaManagedCopy(copy1Id, true, "copy-1-love"));
+				inventory.Register(new MediaManagedCopy(copy2Id, true, "copy-2-omaha"));
+				DateTimeOffset checkedAt = new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
+				inventory.RecordIntegrityResult(copy1Id, sourceTail, checkedAt, true);
+				inventory.RecordIntegrityResult(copy2Id, afterFirst, checkedAt, true);
+
+				Assert.Equal(sourceTail.BitOffset, inventory.Get(copy1Id).LastVerifiedBookmark!.BitOffset);
+				Assert.Equal(afterFirst.BitOffset, inventory.Get(copy2Id).LastVerifiedBookmark!.BitOffset);
+				Assert.Equal(MediaManagedCopyAvailability.Online, inventory.Get(copy1Id).Availability);
+				Assert.Equal(MediaManagedCopyAvailability.Online, inventory.Get(copy2Id).Availability);
+			}
+		}
+		#endregion
+
+		#region catalog-less follow
+		[Fact]
+		public async Task FollowCopiesNewTransactionsAsTheyArriveUntilCancelled()
+		{
+			Guid logId = new Guid("c3c30000-0000-4000-8000-000000000020");
+			MemoryLogProvider sourceProvider = new MemoryLogProvider();
+			ILog sourceLog = await ChronicleTestHelpers.CreateLogAsync(sourceProvider, logId);
+			IPiedPiper piedPiper = ChronicleTestHelpers.CreatePiedPiper();
+
+			await using(Chronicle source = await Chronicle.CreateAsync(
+				sourceLog,
+				piedPiper,
+				ChronicleTestHelpers.EmptyToken(),
+				ChronicleConstants.DefaultMediaResourceHistoryToken,
+				ChronicleTestHelpers.GameAndCrowdDefinitions()
+			))
+			{
+				ChronicleBookmark genesisTail = await source.GetTailBookmarkAsync();
+
+				MemoryLogProvider destinationProvider = new MemoryLogProvider();
+				ILog destinationLog = await ChronicleTestHelpers.CreateLogAsync(
+					destinationProvider,
+					logId,
+					ChronicleTestHelpers.WriterTokenA()
+				);
+
+				await using(ILogWriter destinationWriter = await destinationLog.OpenWriterAsync(
+					ChronicleTestHelpers.WriterTokenA()
+				))
+				{
+					// Catch up to Genesis first; FollowAsync only ever copies new transactions
+					// past the destination's own current committed length.
+					await ChronicleHistoryCopier.CopyAsync(
+						source,
+						destinationWriter,
+						0,
+						genesisTail
+					);
+
+					TaskCompletionSource<ChronicleCopyProgress> firstProgress =
+						new TaskCompletionSource<ChronicleCopyProgress>(
+							TaskCreationOptions.RunContinuationsAsynchronously
+						);
+					using(CancellationTokenSource cts = new CancellationTokenSource())
+					{
+						Task followTask = ChronicleHistoryCopier.FollowAsync(
+							source,
+							destinationWriter,
+							genesisTail.BitOffset,
+							progress => firstProgress.TrySetResult(progress),
+							cts.Token
+						).AsTask();
+
+						Task publishTask = PublishGameAsync(source, 42);
+						await publishTask;
+
+						// Bound the wait so a regression fails this test quickly instead of
+						// hanging the whole run. Race followTask itself in so a fault surfaces
+						// immediately instead of waiting out the full timeout.
+						Task firstProgressOrTimeout = await Task.WhenAny(
+							firstProgress.Task,
+							followTask,
+							Task.Delay(TimeSpan.FromSeconds(15))
+						);
+						if(firstProgressOrTimeout == followTask && followTask.IsFaulted)
+							await followTask;
+						Assert.Same(firstProgress.Task, firstProgressOrTimeout);
+
+						ChronicleCopyProgress observed = await firstProgress.Task;
+						Assert.Equal(1, observed.TransactionsCopied);
+
+						cts.Cancel();
+						Task followOrTimeout = await Task.WhenAny(
+							followTask,
+							Task.Delay(TimeSpan.FromSeconds(15))
+						);
+						Assert.Same(followTask, followOrTimeout);
+						await Assert.ThrowsAnyAsync<OperationCanceledException>(() => followTask);
+					}
+				}
+			}
+		}
+		#endregion
+
+		#region isolated restore
+		[Fact]
+		public async Task IsolatedRestoreExposesRetainedSuppressesDestroyedAndFlagsMissingWithoutMutatingSource()
+		{
+			MemoryLogProvider logProvider = new MemoryLogProvider();
+			ILog log = await ChronicleTestHelpers.CreateLogAsync(
+				logProvider,
+				ChronicleTestHelpers.PrimaryLogId
+			);
+			IPiedPiper piedPiper = ChronicleC2TestHelpers.CreatePiedPiper();
+			VaultStore sourceVault = ChronicleC2TestHelpers.CreateMemoryVault();
+			VaultStore destinationVault = ChronicleC2TestHelpers.CreateMemoryVault();
+			Code retainedPhoto = ChronicleC2TestHelpers.PhotoX();
+			Code destroyedPhoto = new Code("1100110");
+			Code missingPhoto = new Code("0010011");
+			Guid missingResourceId = new Guid("c3c30000-0000-4000-8000-000000000030");
+
+			await using(Chronicle chronicle = await Chronicle.CreateAsync(
+				log,
+				piedPiper,
+				ChronicleTestHelpers.EmptyToken(),
+				ChronicleConstants.DefaultMediaResourceHistoryToken,
+				ChronicleC2TestHelpers.RehearsalDefinitions()
+			))
+			{
+				MediaPendingWork pending = new MediaPendingWork();
+				MediaRecordingCoordinator recorder = new MediaRecordingCoordinator(
+					chronicle,
+					sourceVault,
+					pending
+				);
+
+				MediaVerifiedEvidence retainedEvidence = recorder.DepositAndVerify(
+					ChronicleC2TestHelpers.RussellResourceId,
+					retainedPhoto,
+					"retained"
+				);
+				await recorder.RecordAsync(retainedEvidence, null);
+
+				MediaVerifiedEvidence destroyedEvidence = recorder.DepositAndVerify(
+					ChronicleC2TestHelpers.JoeyResourceId,
+					destroyedPhoto,
+					"to-be-destroyed"
+				);
+				await recorder.RecordAsync(destroyedEvidence, null);
+
+				MediaVerifiedEvidence missingEvidence = recorder.DepositAndVerify(
+					missingResourceId,
+					missingPhoto,
+					"to-go-missing"
+				);
+				await recorder.RecordAsync(missingEvidence, null);
+
+				ChronicleBookmark bookmarkB = await chronicle.GetTailBookmarkAsync();
+
+				await recorder.DestroyAsync(
+					ChronicleC2TestHelpers.JoeyResourceId,
+					null,
+					"destroy-joey",
+					"remove the final claim"
+				);
+				ChronicleBookmark bookmarkD = await chronicle.GetTailBookmarkAsync();
+
+				// Simulate accidental loss, never decided by the Chronicle.
+				sourceVault.Destroy(missingEvidence.ContentId);
+
+				ChronicleIsolatedRestoreResult result = await ChronicleIsolatedRestoreCoordinator.RestoreAsync(
+					chronicle,
+					sourceVault,
+					destinationVault,
+					bookmarkB,
+					bookmarkD,
+					true,
+					Array.Empty<MediaManagedCopy>(),
+					pending
+				);
+
+				Assert.Contains(ChronicleC2TestHelpers.RussellResourceId, result.ExposedResourceIds);
+				Assert.Contains(ChronicleC2TestHelpers.JoeyResourceId, result.SuppressedResourceIds);
+				Assert.Contains(missingResourceId, result.UnresolvedResourceIds);
+				Assert.DoesNotContain(missingResourceId, result.SuppressedResourceIds);
+
+				Assert.True(destinationVault.Exists(retainedEvidence.ContentId));
+				Assert.Equal(retainedPhoto, destinationVault.Retrieve(retainedEvidence.ContentId));
+				Assert.False(destinationVault.Exists(destroyedEvidence.ContentId));
+				Assert.False(destinationVault.Exists(missingEvidence.ContentId));
+
+				// The destroyed resource's bytes are an outstanding removal obligation, not a
+				// restore responsibility. RestoreAsync must not have touched the source Vault.
+				Assert.True(sourceVault.Exists(destroyedEvidence.ContentId));
+				Assert.True(sourceVault.Exists(retainedEvidence.ContentId));
+			}
+		}
+		#endregion
+
+		#region private functions
+		private static async Task PublishGameAsync(Chronicle chronicle, int value)
+		{
+			ChronicleDraft draft = chronicle.CreateDraft();
+			draft.GetDraftScribe<MutablePayload>(
+				ChronicleTestHelpers.GameId,
+				ChronicleTestHelpers.MutablePayloadSchemaId
+			).Scribble(new MutablePayload(value));
+			await draft.PublishAsync();
+		}
+		#endregion
+	}
+}
