@@ -190,6 +190,65 @@ namespace BigRedProf.Data.Expedition.Fixtures.Test
 		}
 
 		[Fact]
+		public async Task ArrivalWaiters_EachConsumeADistinctVisit()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("persist", FaultBarrierMode.Pause);
+				barrier.Script("persist", FaultBarrierMode.Pause);
+
+				Task firstWaiter = barrier.WaitForArrivalAsync("persist");
+				Task secondWaiter = barrier.WaitForArrivalAsync("persist");
+				Assert.False(firstWaiter.IsCompleted);
+				Assert.False(secondWaiter.IsCompleted);
+
+				Task firstVisit = barrier.ReachAsync("persist");
+				await firstWaiter;
+				Assert.True(firstWaiter.IsCompletedSuccessfully);
+				Assert.False(secondWaiter.IsCompleted);
+
+				Task secondVisit = barrier.ReachAsync("persist");
+				await secondWaiter;
+				Assert.True(secondWaiter.IsCompletedSuccessfully);
+
+				barrier.Release("persist");
+				barrier.Release("persist");
+				await firstVisit;
+				await secondVisit;
+			}
+		}
+
+		[Fact]
+		public async Task ArrivalWaiters_CancelingOneLeavesTheOtherWaiting()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("persist", FaultBarrierMode.Pause);
+
+				using(CancellationTokenSource cancellation = new CancellationTokenSource())
+				{
+					Task canceledWaiter = barrier.WaitForArrivalAsync("persist", cancellation.Token);
+					Task remainingWaiter = barrier.WaitForArrivalAsync("persist");
+					Assert.False(canceledWaiter.IsCompleted);
+					Assert.False(remainingWaiter.IsCompleted);
+
+					cancellation.Cancel();
+					await Assert.ThrowsAnyAsync<OperationCanceledException>(
+						() => canceledWaiter
+					);
+					Assert.False(remainingWaiter.IsCompleted);
+
+					Task visit = barrier.ReachAsync("persist");
+					await remainingWaiter;
+					Assert.True(remainingWaiter.IsCompletedSuccessfully);
+
+					barrier.Release("persist");
+					await visit;
+				}
+			}
+		}
+
+		[Fact]
 		public async Task EarlyRelease_DoesNotSatisfyALaterPauseAtTheSameBoundary()
 		{
 			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))

@@ -192,7 +192,7 @@ namespace BigRedProf.Data.Expedition.Fixtures
 					{
 						pauseVisit = new PauseVisit();
 						state.PausedVisits.Add(pauseVisit);
-						SignalArrival(state);
+						CompleteOldestArrivalWaiter(state);
 					}
 				}
 			}
@@ -251,30 +251,36 @@ namespace BigRedProf.Data.Expedition.Fixtures
 			ValidateBoundaryName(boundaryName);
 			ThrowIfDisposed();
 
-			TaskCompletionSource<object?> arrivalWaiter;
+			ArrivalWaiter arrivalWaiter;
 			lock(_gate)
 			{
 				ThrowIfDisposed();
 				BoundaryState state = GetOrCreateState(boundaryName);
-				if(state.ArrivalCount > state.ObservedArrivals)
+				if(state.UnobservedArrivals > 0)
 				{
-					state.ObservedArrivals++;
+					state.UnobservedArrivals--;
 					return;
 				}
 
-				arrivalWaiter = state.ArrivalWaiter;
+				arrivalWaiter = new ArrivalWaiter();
+				state.ArrivalWaiters.Add(arrivalWaiter);
 			}
 
-			await arrivalWaiter.Task.WaitAsync(_waitTimeout, cancellationToken).ConfigureAwait(false);
-
-			lock(_gate)
+			try
 			{
-				if(_disposed == false)
-				{
-					BoundaryState state = GetOrCreateState(boundaryName);
-					if(state.ArrivalCount > state.ObservedArrivals)
-						state.ObservedArrivals++;
-				}
+				await arrivalWaiter.Source.Task.WaitAsync(_waitTimeout, cancellationToken).ConfigureAwait(false);
+			}
+			catch(TimeoutException)
+			{
+				RemoveArrivalWaiter(boundaryName, arrivalWaiter);
+				arrivalWaiter.Source.TrySetCanceled();
+				throw;
+			}
+			catch(OperationCanceledException)
+			{
+				RemoveArrivalWaiter(boundaryName, arrivalWaiter);
+				arrivalWaiter.Source.TrySetCanceled();
+				throw;
 			}
 		}
 
@@ -372,7 +378,10 @@ namespace BigRedProf.Data.Expedition.Fixtures
 						state.PausedVisits[i].Source.TrySetCanceled();
 
 					state.PausedVisits.Clear();
-					state.ArrivalWaiter.TrySetCanceled();
+					for(int i = 0; i < state.ArrivalWaiters.Count; ++i)
+						state.ArrivalWaiters[i].Source.TrySetCanceled();
+
+					state.ArrivalWaiters.Clear();
 				}
 			}
 		}
@@ -397,11 +406,30 @@ namespace BigRedProf.Data.Expedition.Fixtures
 				throw new ObjectDisposedException(nameof(FaultBarrier));
 		}
 
-		private static void SignalArrival(BoundaryState state)
+		private void RemoveArrivalWaiter(string boundaryName, ArrivalWaiter arrivalWaiter)
 		{
-			state.ArrivalCount++;
-			state.ArrivalWaiter.TrySetResult(null);
-			state.ArrivalWaiter = CreateSource();
+			lock(_gate)
+			{
+				if(_disposed)
+					return;
+
+				BoundaryState state = GetOrCreateState(boundaryName);
+				state.ArrivalWaiters.Remove(arrivalWaiter);
+			}
+		}
+
+		private static void CompleteOldestArrivalWaiter(BoundaryState state)
+		{
+			if(state.ArrivalWaiters.Count > 0)
+			{
+				ArrivalWaiter oldest = state.ArrivalWaiters[0];
+				state.ArrivalWaiters.RemoveAt(0);
+				oldest.Source.TrySetResult(null);
+			}
+			else
+			{
+				state.UnobservedArrivals++;
+			}
 		}
 
 		private static void ValidateBoundaryName(string boundaryName)
@@ -441,6 +469,30 @@ namespace BigRedProf.Data.Expedition.Fixtures
 			#endregion
 		}
 
+		private sealed class ArrivalWaiter
+		{
+			#region constructors
+			public ArrivalWaiter()
+			{
+				_source = CreateSource();
+			}
+			#endregion
+
+			#region fields
+			private readonly TaskCompletionSource<object?> _source;
+			#endregion
+
+			#region properties
+			public TaskCompletionSource<object?> Source
+			{
+				get
+				{
+					return _source;
+				}
+			}
+			#endregion
+		}
+
 		private sealed class BoundaryState
 		{
 			#region constructors
@@ -448,20 +500,18 @@ namespace BigRedProf.Data.Expedition.Fixtures
 			{
 				_modes = new Queue<FaultBarrierMode>();
 				_pausedVisits = new List<PauseVisit>();
-				_arrivalWaiter = CreateSource();
+				_arrivalWaiters = new List<ArrivalWaiter>();
 				_pendingEarlyReleases = 0;
-				_arrivalCount = 0;
-				_observedArrivals = 0;
+				_unobservedArrivals = 0;
 			}
 			#endregion
 
 			#region fields
 			private readonly Queue<FaultBarrierMode> _modes;
 			private readonly List<PauseVisit> _pausedVisits;
-			private TaskCompletionSource<object?> _arrivalWaiter;
+			private readonly List<ArrivalWaiter> _arrivalWaiters;
 			private int _pendingEarlyReleases;
-			private int _arrivalCount;
-			private int _observedArrivals;
+			private int _unobservedArrivals;
 			#endregion
 
 			#region properties
@@ -481,15 +531,11 @@ namespace BigRedProf.Data.Expedition.Fixtures
 				}
 			}
 
-			public TaskCompletionSource<object?> ArrivalWaiter
+			public List<ArrivalWaiter> ArrivalWaiters
 			{
 				get
 				{
-					return _arrivalWaiter;
-				}
-				set
-				{
-					_arrivalWaiter = value;
+					return _arrivalWaiters;
 				}
 			}
 
@@ -505,27 +551,15 @@ namespace BigRedProf.Data.Expedition.Fixtures
 				}
 			}
 
-			public int ArrivalCount
+			public int UnobservedArrivals
 			{
 				get
 				{
-					return _arrivalCount;
+					return _unobservedArrivals;
 				}
 				set
 				{
-					_arrivalCount = value;
-				}
-			}
-
-			public int ObservedArrivals
-			{
-				get
-				{
-					return _observedArrivals;
-				}
-				set
-				{
-					_observedArrivals = value;
+					_unobservedArrivals = value;
 				}
 			}
 			#endregion
