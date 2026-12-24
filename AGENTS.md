@@ -133,6 +133,13 @@ risks to correctness or stored data on the owning task immediately.
 
 ## The MIKE Issue Dispatcher
 
+For [Expedition 1](docs/expedition-v1.md), check the active route in
+[WORKFLOW.md](WORKFLOW.md) before applying labels. The team dispatcher can
+claim a fully scoped issue as soon as it has `owner:cousin-claude` alone.
+Never rely on the absence of `ready` to keep a draft assignment idle.
+
+### Legacy dispatcher only
+
 A scheduled worker on Russell's machine MIKE picks up issues in this repository
 on its own. Every five minutes it looks for an open issue labeled **both**
 `ready` and `owner:cousin-claude` and not `needs-russell`, claims one, and runs
