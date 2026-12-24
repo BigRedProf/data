@@ -367,45 +367,7 @@ namespace BigRedProf.Data.Storage.Log
 			lock(_gate)
 			{
 				ThrowIfUnavailable();
-			}
-
-			string path = DiskLogLayout.GetDigestPath(_logDirectory, segmentNumber);
-			if(!DiskLogLayout.FileExists(path))
-				return null;
-
-			try
-			{
-				byte[] bytes = DiskLogLayout.ReadAllBytes(path);
-				return DiskLogCodec.DecodeDigests(bytes, segmentNumber);
-			}
-			catch(LogCorruptStorageException)
-			{
-				throw;
-			}
-			catch(LogUnavailableException)
-			{
-				throw;
-			}
-			catch(IOException exception)
-			{
-				throw DiskLogLayout.WrapStorageAccess(
-					"The disk log could not read a segment digest record.",
-					exception
-				);
-			}
-			catch(UnauthorizedAccessException exception)
-			{
-				throw DiskLogLayout.WrapStorageAccess(
-					"The disk log could not read a segment digest record.",
-					exception
-				);
-			}
-			catch(Exception exception)
-			{
-				throw new LogCorruptStorageException(
-					"The stored segment digest record is damaged or unreadable.",
-					exception
-				);
+				return ReadStoredDigests(segmentNumber);
 			}
 		}
 
@@ -417,34 +379,7 @@ namespace BigRedProf.Data.Storage.Log
 		{
 			if(digests == null)
 				throw new ArgumentNullException(nameof(digests));
-			lock(_gate)
-			{
-				ThrowIfUnavailable();
 
-				if(!LogSegmentMath.IsSegmentSealed(
-					digests.SegmentNumber,
-					_committedBitLength,
-					_definition.SegmentCapacityBits
-				))
-				{
-					throw new LogInvalidRangeException(
-						"Digest evidence can be stored only for a sealed segment."
-					);
-				}
-			}
-
-			SegmentDigests? existing = FindDigests(digests.SegmentNumber);
-			if(existing != null)
-			{
-				if(existing.Equals(digests))
-					return;
-
-				throw new LogReplicaDivergedException(
-					"Stored segment digests conflict with the supplied evidence."
-				);
-			}
-
-			string digestPath = DiskLogLayout.GetDigestPath(_logDirectory, digests.SegmentNumber);
 			string stagingPath = Path.Combine(
 				DiskLogLayout.GetStagingDirectory(_logDirectory),
 				"digest-" + DiskLogLayout.FormatSegmentName(digests.SegmentNumber) + "-" + CreateStagingToken()
@@ -456,7 +391,39 @@ namespace BigRedProf.Data.Storage.Log
 					stagingPath,
 					DiskLogCodec.EncodeDigests(digests)
 				);
-				DiskLogLayout.PublishFile(stagingPath, digestPath);
+
+				lock(_gate)
+				{
+					ThrowIfUnavailable();
+
+					if(!LogSegmentMath.IsSegmentSealed(
+						digests.SegmentNumber,
+						_committedBitLength,
+						_definition.SegmentCapacityBits
+					))
+					{
+						throw new LogInvalidRangeException(
+							"Digest evidence can be stored only for a sealed segment."
+						);
+					}
+
+					SegmentDigests? existing = ReadStoredDigests(digests.SegmentNumber);
+					if(existing != null)
+					{
+						if(existing.Equals(digests))
+							return;
+
+						throw new LogReplicaDivergedException(
+							"Stored segment digests conflict with the supplied evidence."
+						);
+					}
+
+					string digestPath = DiskLogLayout.GetDigestPath(
+						_logDirectory,
+						digests.SegmentNumber
+					);
+					DiskLogLayout.PublishFile(stagingPath, digestPath);
+				}
 			}
 			catch(LogException)
 			{
@@ -483,6 +450,9 @@ namespace BigRedProf.Data.Storage.Log
 			List<Waiter> waiters;
 			lock(_gate)
 			{
+				if(_closed)
+					throw new ObjectDisposedException(nameof(DiskLogStore));
+
 				if(_destroyed)
 					return;
 
@@ -762,6 +732,48 @@ namespace BigRedProf.Data.Storage.Log
 		#endregion
 
 		#region private methods
+		private SegmentDigests? ReadStoredDigests(long segmentNumber)
+		{
+			string path = DiskLogLayout.GetDigestPath(_logDirectory, segmentNumber);
+			if(!DiskLogLayout.FileExists(path))
+				return null;
+
+			try
+			{
+				byte[] bytes = DiskLogLayout.ReadAllBytes(path);
+				return DiskLogCodec.DecodeDigests(bytes, segmentNumber);
+			}
+			catch(LogCorruptStorageException)
+			{
+				throw;
+			}
+			catch(LogUnavailableException)
+			{
+				throw;
+			}
+			catch(IOException exception)
+			{
+				throw DiskLogLayout.WrapStorageAccess(
+					"The disk log could not read a segment digest record.",
+					exception
+				);
+			}
+			catch(UnauthorizedAccessException exception)
+			{
+				throw DiskLogLayout.WrapStorageAccess(
+					"The disk log could not read a segment digest record.",
+					exception
+				);
+			}
+			catch(Exception exception)
+			{
+				throw new LogCorruptStorageException(
+					"The stored segment digest record is damaged or unreadable.",
+					exception
+				);
+			}
+		}
+
 		private void ThrowIfUnavailable()
 		{
 			if(_closed)
