@@ -614,6 +614,13 @@ namespace BigRedProf.Data.Storage.Chronicles
 					);
 				}
 
+				lock(_gate)
+				{
+					_tokens = workingTokens;
+					_committedBitOffset = endOffset;
+					_transactionEndOffsets.Add(endOffset);
+				}
+
 				LogBookmark logBookmark = await _log.Integrity.GetBookmarkAsync(
 					endOffset,
 					cancellationToken
@@ -622,14 +629,6 @@ namespace BigRedProf.Data.Storage.Chronicles
 					_log.Definition.LogId,
 					logBookmark
 				);
-
-				lock(_gate)
-				{
-					_tokens = workingTokens;
-					_committedBitOffset = endOffset;
-					_transactionEndOffsets.Add(endOffset);
-				}
-
 				return bookmark;
 			}
 			finally

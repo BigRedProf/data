@@ -18,7 +18,12 @@ namespace BigRedProf.Data.Storage.Chronicles
 		private readonly IStoryteller<ChronicleTransaction> _storyteller;
 		private readonly ChronicleTokenTable _tokens;
 		private readonly PackRat<ChronicleStoryDefinition> _definitionPackRat;
+		private ChronicleTransaction? _pendingTransaction;
+		private long _pendingStartOffset;
+		private long _pendingEndOffset;
+		private long _deliveredBitOffset;
 		private int _transactionIndex;
+		private bool _hasPendingTransaction;
 		private bool _disposed;
 		#endregion
 
@@ -34,7 +39,12 @@ namespace BigRedProf.Data.Storage.Chronicles
 			_definitionPackRat = chronicle.PiedPiper.GetPackRat<ChronicleStoryDefinition>(
 				ChronicleConstants.StoryDefinitionSchemaId
 			);
+			_pendingTransaction = null;
+			_pendingStartOffset = 0;
+			_pendingEndOffset = 0;
+			_deliveredBitOffset = 0;
 			_transactionIndex = 0;
+			_hasPendingTransaction = false;
 			_disposed = false;
 		}
 		#endregion
@@ -72,7 +82,18 @@ namespace BigRedProf.Data.Storage.Chronicles
 		{
 			get
 			{
-				return _storyteller.BitOffset;
+				return _deliveredBitOffset;
+			}
+		}
+
+		/// <summary>
+		/// The reader's token table after delivered and pending applied transactions.
+		/// </summary>
+		internal ChronicleTokenTable Tokens
+		{
+			get
+			{
+				return _tokens;
 			}
 		}
 		#endregion
@@ -88,6 +109,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 		)
 		{
 			ThrowIfDisposed();
+			if(_hasPendingTransaction)
+				return new ValueTask<bool>(true);
+
 			return _storyteller.HasScribbleForMeAsync(cancellationToken);
 		}
 
@@ -101,19 +125,12 @@ namespace BigRedProf.Data.Storage.Chronicles
 		)
 		{
 			ThrowIfDisposed();
-			long startOffset = _storyteller.BitOffset;
-			ChronicleTransaction raw = await _storyteller.TellAsync(
-				cancellationToken
-			).ConfigureAwait(false);
-			ChronicleTransaction resolved = ChronicleHistory.ApplyTransaction(
-				raw,
-				_tokens,
-				_definitionPackRat,
-				_transactionIndex == 0
-			);
-			_transactionIndex++;
+			if(!_hasPendingTransaction)
+				await ConsumeNextTransactionAsync(cancellationToken).ConfigureAwait(false);
 
-			long endOffset = _storyteller.BitOffset;
+			ChronicleTransaction pendingTransaction = _pendingTransaction!;
+			long startOffset = _pendingStartOffset;
+			long endOffset = _pendingEndOffset;
 			LogBookmark logBookmark = await _chronicle.Log.Integrity.GetBookmarkAsync(
 				endOffset,
 				cancellationToken
@@ -122,12 +139,16 @@ namespace BigRedProf.Data.Storage.Chronicles
 				_chronicle.ChronicleLogId,
 				logBookmark
 			);
-			return new ChronicleCommittedTransaction(
-				resolved,
+			ChronicleCommittedTransaction committed = new ChronicleCommittedTransaction(
+				pendingTransaction,
 				bookmark,
 				startOffset,
 				endOffset
 			);
+			_pendingTransaction = null;
+			_hasPendingTransaction = false;
+			_deliveredBitOffset = endOffset;
+			return committed;
 		}
 		#endregion
 
@@ -144,6 +165,27 @@ namespace BigRedProf.Data.Storage.Chronicles
 		#endregion
 
 		#region private methods
+		private async ValueTask ConsumeNextTransactionAsync(
+			CancellationToken cancellationToken
+		)
+		{
+			long startOffset = _storyteller.BitOffset;
+			ChronicleTransaction raw = await _storyteller.TellAsync(
+				cancellationToken
+			).ConfigureAwait(false);
+			ChronicleTransaction resolved = ChronicleHistory.ApplyTransaction(
+				raw,
+				_tokens,
+				_definitionPackRat,
+				_transactionIndex == 0
+			);
+			_transactionIndex++;
+			_pendingTransaction = resolved;
+			_pendingStartOffset = startOffset;
+			_pendingEndOffset = _storyteller.BitOffset;
+			_hasPendingTransaction = true;
+		}
+
 		private void ThrowIfDisposed()
 		{
 			if(_disposed)
