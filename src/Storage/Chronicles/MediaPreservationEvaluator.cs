@@ -26,6 +26,43 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// <param name="pendingWork">Pending work, or null.</param>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>The preservation report.</returns>
+		public static ValueTask<MediaPreservationReport> EvaluateAsync(
+			Chronicle chronicle,
+			VaultStore vault,
+			ChronicleBookmark historyBookmark,
+			ChronicleBookmark? destructionBookmark,
+			bool destructionEvidenceFresh,
+			IReadOnlyList<MediaManagedCopy> managedCopies,
+			MediaPendingWork? pendingWork,
+			CancellationToken cancellationToken = default
+		)
+		{
+			return EvaluateAsync(
+				chronicle,
+				vault,
+				historyBookmark,
+				destructionBookmark,
+				destructionEvidenceFresh,
+				managedCopies,
+				pendingWork,
+				null,
+				cancellationToken
+			);
+		}
+
+		/// <summary>
+		/// Replays history through B, applies destruction through D, and inspects the Vault.
+		/// </summary>
+		/// <param name="chronicle">The Chronicle. Must not be null.</param>
+		/// <param name="vault">The Vault. Must not be null.</param>
+		/// <param name="historyBookmark">Boundary B. Must not be null.</param>
+		/// <param name="destructionBookmark">Boundary D, or null to use the current tail.</param>
+		/// <param name="destructionEvidenceFresh">False when destruction evidence is stale or unknown.</param>
+		/// <param name="managedCopies">Managed copies. Must not be null.</param>
+		/// <param name="pendingWork">Pending work, or null.</param>
+		/// <param name="hook">Optional barrier invoked after B and D are captured.</param>
+		/// <param name="cancellationToken">The cancellation token.</param>
+		/// <returns>The preservation report.</returns>
 		public static async ValueTask<MediaPreservationReport> EvaluateAsync(
 			Chronicle chronicle,
 			VaultStore vault,
@@ -34,6 +71,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			bool destructionEvidenceFresh,
 			IReadOnlyList<MediaManagedCopy> managedCopies,
 			MediaPendingWork? pendingWork,
+			IMediaPreservationHook? hook,
 			CancellationToken cancellationToken = default
 		)
 		{
@@ -47,17 +85,44 @@ namespace BigRedProf.Data.Storage.Chronicles
 				throw new ArgumentNullException(nameof(managedCopies));
 
 			ChronicleHistory.EnsurePackRats(chronicle.PiedPiper);
-			ChronicleHistory.ChronicleReplayResult replay =
-				await ChronicleHistory.ReplayCommittedAsync(
-					chronicle.Log,
-					chronicle.PiedPiper,
+			ValidateBookmarkIdentity(chronicle, historyBookmark, "B");
+
+			ChronicleBookmark destructionBoundary;
+			if(destructionBookmark != null)
+			{
+				ValidateBookmarkIdentity(chronicle, destructionBookmark, "D");
+				destructionBoundary = destructionBookmark;
+			}
+			else
+			{
+				destructionBoundary = await chronicle.GetTailBookmarkAsync(
 					cancellationToken
 				).ConfigureAwait(false);
+			}
 
-			ChronicleBookmark tail = await chronicle.GetTailBookmarkAsync(
-				cancellationToken
-			).ConfigureAwait(false);
-			ChronicleBookmark destructionBoundary = destructionBookmark ?? tail;
+			if(destructionBoundary.BitOffset < historyBookmark.BitOffset)
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"Destruction boundary D cannot precede historical boundary B."
+				);
+			}
+
+			if(hook != null)
+			{
+				await hook.AfterBoundariesCapturedAsync(
+					historyBookmark,
+					destructionBoundary,
+					cancellationToken
+				).ConfigureAwait(false);
+			}
+
+			ChronicleHistory.ChronicleReplayResult replay =
+				await ReplayCoveringAsync(
+					chronicle,
+					historyBookmark.BitOffset,
+					destructionBoundary.BitOffset,
+					cancellationToken
+				).ConfigureAwait(false);
 
 			MediaClaimLedger atB = ReplayThrough(
 				replay,
@@ -222,6 +287,76 @@ namespace BigRedProf.Data.Storage.Chronicles
 		#endregion
 
 		#region private methods
+		private static void ValidateBookmarkIdentity(
+			Chronicle chronicle,
+			ChronicleBookmark bookmark,
+			string boundaryName
+		)
+		{
+			if(bookmark.ChronicleLogId != chronicle.ChronicleLogId)
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"Boundary " + boundaryName + " belongs to a different Chronicle history."
+				);
+			}
+		}
+
+		private static async ValueTask<ChronicleHistory.ChronicleReplayResult> ReplayCoveringAsync(
+			Chronicle chronicle,
+			long historyOffset,
+			long destructionOffset,
+			CancellationToken cancellationToken
+		)
+		{
+			ChronicleHistory.ChronicleReplayResult replay =
+				await ChronicleHistory.ReplayCommittedAsync(
+					chronicle.Log,
+					chronicle.PiedPiper,
+					cancellationToken
+				).ConfigureAwait(false);
+			if(
+				ReplayCovers(replay, historyOffset)
+				&& ReplayCovers(replay, destructionOffset)
+			)
+			{
+				return replay;
+			}
+
+			replay = await ChronicleHistory.ReplayCommittedAsync(
+				chronicle.Log,
+				chronicle.PiedPiper,
+				cancellationToken
+			).ConfigureAwait(false);
+			if(
+				!ReplayCovers(replay, historyOffset)
+				|| !ReplayCovers(replay, destructionOffset)
+			)
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"The replayed Chronicle prefix does not cover boundaries B and D."
+				);
+			}
+
+			return replay;
+		}
+
+		private static bool ReplayCovers(
+			ChronicleHistory.ChronicleReplayResult replay,
+			long bitOffset
+		)
+		{
+			if(bitOffset == 0)
+				return true;
+
+			for(int i = 0; i < replay.EndOffsets.Count; ++i)
+			{
+				if(replay.EndOffsets[i] == bitOffset)
+					return true;
+			}
+
+			return false;
+		}
+
 		private static MediaClaimLedger ReplayThrough(
 			ChronicleHistory.ChronicleReplayResult replay,
 			IPiedPiper piedPiper,
@@ -302,7 +437,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 				if(retrieved.Length != bitLength)
 					return MediaContentDiagnosis.Damaged;
 
-				return MediaContentDiagnosis.IntentionallyDestroyed;
+				return MediaContentDiagnosis.OutstandingRemovalObligation;
 			}
 			catch(VaultUnavailableException)
 			{
@@ -317,6 +452,27 @@ namespace BigRedProf.Data.Storage.Chronicles
 				return MediaContentDiagnosis.IntentionallyDestroyed;
 			}
 		}
+		#endregion
+	}
+
+	/// <summary>
+	/// Optional barrier invoked after preservation boundaries B and D are captured.
+	/// </summary>
+	internal interface IMediaPreservationHook
+	{
+		#region methods
+		/// <summary>
+		/// Called after B and D are captured and before history is replayed.
+		/// </summary>
+		/// <param name="historyBookmark">Boundary B. Must not be null.</param>
+		/// <param name="destructionBookmark">Boundary D. Must not be null.</param>
+		/// <param name="cancellationToken">The cancellation token.</param>
+		/// <returns>A task that completes when evaluation may continue.</returns>
+		ValueTask AfterBoundariesCapturedAsync(
+			ChronicleBookmark historyBookmark,
+			ChronicleBookmark destructionBookmark,
+			CancellationToken cancellationToken
+		);
 		#endregion
 	}
 }

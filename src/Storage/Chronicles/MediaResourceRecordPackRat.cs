@@ -46,10 +46,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 			guidPackRat.PackModel(stream, model.ResourceId);
 			booleanPackRat.PackModel(stream, model.ContentId != null);
 			if(model.ContentId != null)
-			{
 				multihashPackRat.PackModel(stream, model.ContentId);
+
+			booleanPackRat.PackModel(stream, model.BitLength >= 0);
+			if(model.BitLength >= 0)
 				lengthPackRat.PackModel(stream, model.BitLength);
-			}
 
 			booleanPackRat.PackModel(stream, model.RequestId.HasValue);
 			if(model.RequestId.HasValue)
@@ -84,12 +85,12 @@ namespace BigRedProf.Data.Storage.Chronicles
 			int kindValue = kindPackRat.UnpackModel(stream);
 			Guid resourceId = guidPackRat.UnpackModel(stream);
 			Multihash? contentId = null;
+			if(booleanPackRat.UnpackModel(stream))
+				contentId = multihashPackRat.UnpackModel(stream);
+
 			long bitLength = -1;
 			if(booleanPackRat.UnpackModel(stream))
-			{
-				contentId = multihashPackRat.UnpackModel(stream);
 				bitLength = lengthPackRat.UnpackModel(stream);
-			}
 
 			Guid? requestId = null;
 			if(booleanPackRat.UnpackModel(stream))

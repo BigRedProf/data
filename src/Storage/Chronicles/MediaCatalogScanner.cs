@@ -40,7 +40,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 				else if(ledger.HasClaim(id))
 					diagnosis = MediaContentDiagnosis.RetainedPresent;
 				else if(ledger.GetDestroyRecords(id).Count > 0)
-					diagnosis = MediaContentDiagnosis.IntentionallyDestroyed;
+					diagnosis = MediaContentDiagnosis.OutstandingRemovalObligation;
 				else
 					diagnosis = MediaContentDiagnosis.StaleOrUnknownDestructionEvidence;
 

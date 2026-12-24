@@ -26,7 +26,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		VaultUnavailable = 4,
 
 		/// <summary>
-		/// A Destroy decision ended the last claim and recorded a removal obligation.
+		/// A Destroy decision ended the last claim and the Code is verified absent.
 		/// </summary>
 		IntentionallyDestroyed = 5,
 
@@ -43,6 +43,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// <summary>
 		/// A managed copy is offline or unknown, so complete removal cannot be claimed.
 		/// </summary>
-		UnresolvedCopy = 8
+		UnresolvedCopy = 8,
+
+		/// <summary>
+		/// The last claim ended, but the unclaimed Code is still present in the Vault.
+		/// </summary>
+		OutstandingRemovalObligation = 9
 	}
 }
