@@ -170,7 +170,11 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 					new Guid("c4c40000-0000-4000-8000-000000000010")
 				);
 
-			FakeDeliveryEndpoint fakeDelivery = new FakeDeliveryEndpoint();
+			// Zero sends during a restore is an application-layer guarantee: nothing in
+			// BigRedProf.Data models delivery or sending, so this rehearsal can only assert
+			// what the library actually restores (the exact 13 requests and 3 attachments,
+			// surviving a second restart) and leaves delivery suppression to the consumer
+			// that drives the outbox from the restored Chronicle.
 
 			// A clean Library with no source connection: a brand-new Log and Vault,
 			// reachable only through the follower's own already-copied history and bytes.
@@ -211,8 +215,6 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				);
 			}
 
-			Assert.Equal(0, fakeDelivery.SendCount);
-
 			// Record what survives a second restart: reopen the follower a second time.
 			await using(Chronicle followerReopenedAgain = await Chronicle.OpenAsync(
 				follower.FollowerLog,
@@ -227,8 +229,6 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 
 			for(int i = 0; i < follower.AttachmentContentIds.Count; ++i)
 				Assert.True(cleanVault.Exists(follower.AttachmentContentIds[i]));
-
-			Assert.Equal(0, fakeDelivery.SendCount);
 		}
 		#endregion
 
@@ -237,11 +237,9 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 		public async Task Step4_DisposableCopiesEachFailCertificationWithADistinctDiagnosisThenRepairAndRecertify()
 		{
 			CharlieOutboxFixtures fixtures = CharlieOutboxFixtures.Create();
+			Guid logId = new Guid("c4c40000-0000-4000-8000-000000000020");
 			MemoryLogProvider logProvider = new MemoryLogProvider();
-			ILog log = await ChronicleTestHelpers.CreateLogAsync(
-				logProvider,
-				new Guid("c4c40000-0000-4000-8000-000000000020")
-			);
+			ILog log = await ChronicleTestHelpers.CreateLogAsync(logProvider, logId);
 			IPiedPiper piedPiper = CharlieOutboxTestHelpers.CreatePiedPiper();
 			MemoryVaultProvider vaultProvider = new MemoryVaultProvider();
 			VaultStore vault = new VaultStore(vaultProvider);
@@ -323,11 +321,14 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				// Case 4: divergent same-length Log. A Log/Chronicle-level check, not a
 				// media diagnosis: a candidate history of the identical committed length
 				// as the trusted prefix, but with different content for one attachment,
-				// so its checksum diverges even though the length matches exactly.
+				// so its checksum diverges even though the length matches exactly. The
+				// candidate must share the trusted Log's identity: LogBookmark.Equals
+				// short-circuits on LogId before ever comparing checksums, so a different
+				// LogId would pass trivially without exercising the checksum comparison.
 				MemoryLogProvider divergentProvider = new MemoryLogProvider();
 				ILog divergentLog = await ChronicleTestHelpers.CreateLogAsync(
 					divergentProvider,
-					new Guid("c4c40000-0000-4000-8000-000000000021")
+					logId
 				);
 				MemoryVaultProvider divergentVaultProvider = new MemoryVaultProvider();
 				VaultStore divergentVault = new VaultStore(divergentVaultProvider);
@@ -366,6 +367,9 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 					LogBookmark divergentAtSameLength = await divergentLog.Integrity.GetBookmarkAsync(
 						bookmarkB.BitOffset
 					);
+					Assert.Equal(logId, divergentAtSameLength.LogId);
+					Assert.Equal(bookmarkB.LogBookmark.BitOffset, divergentAtSameLength.BitOffset);
+					Assert.NotEqual(bookmarkB.LogBookmark.Checksum, divergentAtSameLength.Checksum);
 					Assert.NotEqual(bookmarkB.LogBookmark, divergentAtSameLength);
 				}
 
@@ -764,28 +768,6 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			Guid requestId = PiedPiper.GetPackRat<Guid>(CoreSchema.Guid).UnpackModel(stream);
 			Code payload = PiedPiper.GetPackRat<Code>(CoreSchema.Code).UnpackModel(stream);
 			return new OutboxRequestRecord(requestId, payload);
-		}
-		#endregion
-	}
-
-	/// <summary>
-	/// A test-only delivery endpoint with zero network access, so "zero sends" during a
-	/// restore is an observed count rather than an assumption.
-	/// </summary>
-	internal sealed class FakeDeliveryEndpoint
-	{
-		#region properties
-		public int SendCount
-		{
-			get;
-			private set;
-		}
-		#endregion
-
-		#region methods
-		public void Send(Guid requestId)
-		{
-			SendCount++;
 		}
 		#endregion
 	}
