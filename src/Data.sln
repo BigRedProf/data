@@ -27,6 +27,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BigRedProf.Data.Storage", "
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BigRedProf.Data.Storage.Test", "..\tests\Storage.Test\BigRedProf.Data.Storage.Test.csproj", "{B7E4C1A0-8D2F-4E91-A3C5-134000000002}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BigRedProf.Data.Storage.ChildProcessFixture", "..\tests\Storage.ChildProcessFixture\BigRedProf.Data.Storage.ChildProcessFixture.csproj", "{B7E4C1A0-8D2F-4E91-A3C5-134000000003}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -81,6 +83,10 @@ Global
 		{B7E4C1A0-8D2F-4E91-A3C5-134000000002}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B7E4C1A0-8D2F-4E91-A3C5-134000000002}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B7E4C1A0-8D2F-4E91-A3C5-134000000002}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000003}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000003}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000003}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000003}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
