@@ -140,7 +140,7 @@ namespace BigRedProf.Data.Storage.Log
 			if(failure != null)
 				throw failure;
 
-			if(pause != null)
+			if(pause != null && pause.TryTake())
 			{
 				pause.Reached.TrySetResult(true);
 				using(cancellationToken.Register(() => pause.Release.TrySetCanceled(cancellationToken)))
@@ -159,12 +159,21 @@ namespace BigRedProf.Data.Storage.Log
 			{
 				Reached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 				Release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+				_taken = 0;
 			}
 			#endregion
 
 			#region fields
 			public readonly TaskCompletionSource<bool> Reached;
 			public readonly TaskCompletionSource<bool> Release;
+			private int _taken;
+			#endregion
+
+			#region methods
+			public bool TryTake()
+			{
+				return Interlocked.CompareExchange(ref _taken, 1, 0) == 0;
+			}
 			#endregion
 		}
 		#endregion

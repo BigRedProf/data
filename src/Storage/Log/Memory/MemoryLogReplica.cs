@@ -186,6 +186,7 @@ namespace BigRedProf.Data.Storage.Log
 			cancellationToken.ThrowIfCancellationRequested();
 			ThrowIfUnavailable();
 			await _store.EnterAppendAsync(cancellationToken).ConfigureAwait(false);
+			long endOffset;
 			try
 			{
 				await _store.FaultHook.OnBoundaryAsync(
@@ -195,7 +196,6 @@ namespace BigRedProf.Data.Storage.Log
 				ThrowIfUnavailable();
 
 				long admittedOffset = expectedBitOffset ?? _store.GetCommittedBitLength();
-				long endOffset;
 				try
 				{
 					endOffset = _store.Append(
@@ -212,29 +212,31 @@ namespace BigRedProf.Data.Storage.Log
 				{
 					throw;
 				}
-
-				try
-				{
-					await _store.FaultHook.OnBoundaryAsync(
-						LogFaultPoint.AfterAppend,
-						cancellationToken
-					).ConfigureAwait(false);
-				}
-				catch(Exception exception)
-				{
-					_store.ReleaseWriter(sessionId);
-					throw new LogUnknownOutcomeException(
-						"The append committed, but the result could not be confirmed.",
-						exception
-					);
-				}
-
-				return endOffset;
 			}
 			finally
 			{
+				// Release the admission gate after commit so a replacement session is
+				// not blocked on a revoked writer's acknowledgment hook.
 				_store.ExitAppend();
 			}
+
+			try
+			{
+				await _store.FaultHook.OnBoundaryAsync(
+					LogFaultPoint.AfterAppend,
+					cancellationToken
+				).ConfigureAwait(false);
+			}
+			catch(Exception exception)
+			{
+				_store.ReleaseWriter(sessionId);
+				throw new LogUnknownOutcomeException(
+					"The append committed, but the result could not be confirmed.",
+					exception
+				);
+			}
+
+			return endOffset;
 		}
 
 		/// <summary>

@@ -70,7 +70,6 @@ namespace BigRedProf.Data.Storage.Log
 		{
 			if(content == null)
 				throw new ArgumentNullException(nameof(content));
-			ThrowIfUnusable();
 
 			if(content.Length == 0)
 			{
@@ -80,12 +79,15 @@ namespace BigRedProf.Data.Storage.Log
 				);
 			}
 
-			return TrackAppendAsync(
-				_providerWriter.AppendAsync(
-					_writerToken,
-					content,
-					cancellationToken
-				)
+			return StartTrackedAppend(
+				delegate
+				{
+					return _providerWriter.AppendAsync(
+						_writerToken,
+						content,
+						cancellationToken
+					);
+				}
 			);
 		}
 
@@ -98,7 +100,6 @@ namespace BigRedProf.Data.Storage.Log
 		{
 			if(content == null)
 				throw new ArgumentNullException(nameof(content));
-			ThrowIfUnusable();
 
 			if(expectedBitOffset < 0)
 			{
@@ -115,13 +116,16 @@ namespace BigRedProf.Data.Storage.Log
 				);
 			}
 
-			return TrackAppendAsync(
-				_providerWriter.AppendAsync(
-					_writerToken,
-					expectedBitOffset,
-					content,
-					cancellationToken
-				)
+			return StartTrackedAppend(
+				delegate
+				{
+					return _providerWriter.AppendAsync(
+						_writerToken,
+						expectedBitOffset,
+						content,
+						cancellationToken
+					);
+				}
 			);
 		}
 		#endregion
@@ -163,36 +167,53 @@ namespace BigRedProf.Data.Storage.Log
 		#endregion
 
 		#region private methods
-		private async ValueTask<long> TrackAppendAsync(ValueTask<long> append)
+		private ValueTask<long> StartTrackedAppend(Func<ValueTask<long>> startAppend)
 		{
-			Task<long> task = append.AsTask();
+			TaskCompletionSource<long> registration = new TaskCompletionSource<long>(
+				TaskCreationOptions.RunContinuationsAsynchronously
+			);
 			lock(_gate)
 			{
-				_outstanding.Add(task);
+				ThrowIfUnusable();
+				_outstanding.Add(registration.Task);
 			}
 
+			return RunTrackedAppendAsync(startAppend, registration);
+		}
+
+		private async ValueTask<long> RunTrackedAppendAsync(
+			Func<ValueTask<long>> startAppend,
+			TaskCompletionSource<long> registration
+		)
+		{
 			try
 			{
-				return await task.ConfigureAwait(false);
+				long endOffset = await startAppend().ConfigureAwait(false);
+				registration.TrySetResult(endOffset);
+				return endOffset;
 			}
-			catch(LogUnknownOutcomeException)
+			catch(Exception exception)
 			{
-				lock(_gate)
+				if(exception is LogUnknownOutcomeException)
 				{
-					_faulted = true;
+					lock(_gate)
+					{
+						_faulted = true;
+					}
+
+					MemoryProviderWriter? memoryWriter = _providerWriter as MemoryProviderWriter;
+					if(memoryWriter != null)
+						memoryWriter.Fault();
 				}
 
-				MemoryProviderWriter? memoryWriter = _providerWriter as MemoryProviderWriter;
-				if(memoryWriter != null)
-					memoryWriter.Fault();
-
+				registration.TrySetException(exception);
 				throw;
 			}
 			finally
 			{
 				lock(_gate)
 				{
-					_outstanding.Remove(task);
+					_outstanding.Remove(registration.Task);
 				}
 			}
 		}
