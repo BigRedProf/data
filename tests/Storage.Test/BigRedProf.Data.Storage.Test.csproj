@@ -27,6 +27,7 @@
 	<ItemGroup>
 		<ProjectReference Include="..\..\src\Storage\BigRedProf.Data.Storage.csproj" />
 		<ProjectReference Include="..\..\src\Core\BigRedProf.Data.Core.csproj" />
+		<ProjectReference Include="..\Expedition.Fixtures\BigRedProf.Data.Expedition.Fixtures.csproj" />
 	</ItemGroup>
 
 </Project>
