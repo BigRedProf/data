@@ -43,3 +43,60 @@ Give Russell and Joey distinct recorded resource IDs for identical photo X. Use 
 | Restore B after a later applicable removal through D | Honor the removal before exposure. Record B, D, supporting evidence and any unresolved copies independently. No claim of complete removal while a managed copy is offline. |
 
 For Digihouse, repeat against the migrated house and compare ownership, room placement and surviving media. For Brain, compare retrieved bytes and identifiers before and after isolated recovery. Attach the runnable commands, expected and actual results, and any untested failure model to the [handoff](expedition-v1.md).
+
+## Results (issue #120, base `fc7f2363` on `expedition`)
+
+Verification: Debug `task verify` on `expedition` at `fc7f236302686fe10d3da805a586946b19e0c8c2` plus this PR's changes — build succeeded, 955 tests passed, 0 failed, 0 skipped (951 pre-existing + 4 new `CharlieOutboxRehearsalTests`). Release `task verify` (temporary `BRP_DOTNET_CONFIGURATION=Release` in `.env.local`, removed afterward via `git clean -fX .env.local`) also passed, same counts. `dotnet pack src/Data.sln -c Release -o artifacts/pack-check-120` emitted exactly 4 packages (`BigRedProf.Data.Core`, `BigRedProf.Data.Tape`, `BigRedProf.Data.Tape.S3`, `BigRedProf.Data.PackRatCompiler`; `Storage` and `Expedition.Fixtures` excluded as expected), then `artifacts/` was removed.
+
+This pass started as a row-by-row audit against the test suite merged through Waves A–C (PRs #136–149), found existing coverage for Dana & Alice and Shared photographs, and then closed the genuine gap it found on Charlie's outbox by wiring `CharlieOutboxFixtures` end to end through a real `Chronicle`, `Log`, and `Vault` in `tests/Storage.Test/Chronicles/CharlieOutboxRehearsalTests.cs` (test-only; no production code changed).
+
+### Dana and Alice — all rows pass
+
+All six rows are exercised by `tests/Storage.Test/Chronicles/ChronicleRehearsalTests.cs`:
+
+| Case | Test |
+| --- | --- |
+| A1 | `A1_GenesisGameCrowdGameReopensOriginalOrderAndAbandonedDraftAddsNothing` |
+| A2 | `A2_TwoDanasAtBookmarkBProduceOneWinnerAndUnrelatedPublicationInvalidatesBoth` |
+| A3 | `A3_SequentialUserDanaAcceptsRussellAndJoeyAndRejectsDuplicateRussell` |
+| A4 | `A4_HeldBarrierHidesPendingHistoryAndLostReplyReconcilesExactlyOnce` |
+| A5 | `A5_SwappedWriterTokenAndStaleOffsetAreRejectedWithoutMutatingHistory` |
+| A6 | `A6_ProjectionInterruptAndCompetingWorkerCommitOneSetOfEffects` |
+
+### Charlie and the outbox — steps 1–5 executed end to end (Memory provider); disk child-process-kill remains an explicit gap
+
+`tests/Storage.Test/Chronicles/CharlieOutboxRehearsalTests.cs` wires `CharlieOutboxFixtures`' 13 requests (including the non-byte-aligned payload), 14th request, and 3 attachments (29, byte-aligned, and 1003 bits, via `FixtureCode`) through a real `Chronicle` + `Log` (`MemoryLogProvider`) + `Vault` (`MemoryVaultProvider`), reusing `MediaRecordingCoordinator`, `ChronicleHistoryCopier`, `MediaPreservationEvaluator`, `ChronicleIsolatedRestoreCoordinator`, and `MediaManagedCopyInventory` exactly as already proven in `ChronicleC3Tests`/`ChronicleMediaLifecycleTests`, plus a new test-only `OutboxRequestRecord`/`OutboxRequestPackRat` pair (`Guid` + length-prefixed `Code`, via `CoreSchema.Guid`/`CoreSchema.Code`) to carry Charlie's requests as their own constituent Story alongside `MediaResourceHistory`:
+
+| Case | Test |
+| --- | --- |
+| Steps 1–2 | `Steps1And2_InterruptedFollowerResumesReplaysAndEndsBoundedAtBWhileRequest14ArrivesConcurrently` |
+| Step 3 | `Step3_IsolatedRestoreHasExactlyThirteenRequestsOnceEachThreeAttachmentsZeroSendsAndSurvivesSecondRestart` |
+| Step 4 | `Step4_DisposableCopiesEachFailCertificationWithADistinctDiagnosisThenRepairAndRecertify` |
+| Step 5 | `Step5_TwoPositionsVerifyIndependentlyDisconnectedCopyPreservesLastResultAndBoundedCopyMissingRequest14CannotTakeAuthority` |
+
+Notes per step:
+
+- Steps 1–2: the follower is terminated strictly inside request 13's own transaction by raw-splicing its committed bits in half (the same technique as `ChronicleC3Tests.FollowDoesNotBusySpinOnPartialTransactionTailAndCatchesUpOnceComplete`) and appending only the first half before the writer session is disposed. Reopening a fresh handle confirms the destination prefix's bookmark matches the source's at the verified boundary, then `ChronicleHistoryCopier.CopyAsync` resumes from the follower's actual committed length — which is itself mid-transaction — and correctly reads only the remaining bits of request 13 from the source to complete it, while request 14 is published on the source concurrently via `Task.WhenAll`. The copy, bounded at bookmark B, never reaches request 14 regardless of interleaving, since `CopyAsync` stops as soon as the copied transaction's end offset reaches B.
+- Step 3: the follower's own local `MemoryVaultProvider` receives copies of the 3 attachment bytes directly (as an offline copy process would), so `ChronicleIsolatedRestoreCoordinator.RestoreAsync` into a brand-new clean Vault never touches the original source. Exactly 13 distinct request IDs are told back once each (14 is absent), and all 3 attachments are exposed and byte-identical. A second `Chronicle.OpenAsync` reopen of the same follower Log reproduces the same 13-request result. Zero sends is deliberately not asserted here: `BigRedProf.Data` has no delivery or sending concept anywhere in `src/`, so suppressing a send during restore is an application-layer guarantee for the consumer driving the outbox from the restored Chronicle, outside this library's contract.
+- Step 4: reuses production `MediaContentDiagnosis` directly against Charlie's 3 attachment resources — `MissingRequired` (destroyed from the Vault), `Damaged` (`MemoryVaultProvider.ReplaceStoredContent`), and `VaultUnavailable` (`MemoryVaultProvider.SetUnavailable`) — then repairs each by destroying the broken slot and re-depositing the correct bytes under the original content identity, recertifying to `RetainedPresent`. The 4th diagnosis, **divergent same-length Log**, is a Log/Chronicle-level check as Codex's review on PR #150 noted (not a media diagnosis): a candidate history built under the *same Log ID* as the trusted one (so `LogBookmark.Equals` cannot short-circuit on identity alone), with the identical shape and committed bit length, but different content for one attachment — its checksum diverges from the trusted bookmark's at that same bit offset despite the matching length.
+- Step 5: two copies verified at different positions (`MediaManagedCopyInventory`, mirroring `ChronicleC3Tests`), one missing request 14. Disconnecting the bounded copy (`SetOnline(false)`) reports `Unverified` availability going forward while `LastVerifiedBookmark` stays at B. Excluding the former writer rotates the writer token (`ILogReplica.ChangeWriterAsync`, as in `ChronicleRehearsalTests.A5`); a publish attempt with the old token throws `LogStaleSessionException`. A publish attempt that tries to resume authorship from the bounded copy's own stale bookmark B — now behind the real tail, which already has request 14 — throws `ChronicleBookmarkConflictException`, proving it cannot take over.
+- The disk child-process-kill helper remains a gap, as previously noted: `tests/Expedition.Fixtures/FaultBarrier.cs` only injects an in-process `FaultBarrierKilledException`; no test anywhere starts and kills a real child process. This rehearsal exercises the Memory Log/Vault providers only; a Disk-provider repeat with a real child-process-kill helper is left for a future session, per CJ's instruction to keep this single row an explicit gap rather than report a substitute as the real check.
+
+### Shared photographs and concurrent destruction — all rows pass
+
+All six rows are exercised, for both Memory and Disk Vault providers, by `tests/Storage.Test/Chronicles/ChronicleMediaLifecycleTests.cs`:
+
+| Step | Test / helper |
+| --- | --- |
+| Stop after deposit before Record | `RunSharedPhotoLifecycleAsync`: `DepositAndVerify` then `MediaCatalogScanner.Scan` asserts a single pending-reconciliation finding (`MediaContentDiagnosis.PendingDeposit`) before `RecordAsync` |
+| Commit Record before Create | same method: `RecordAsync` then `CreateAsync` for Russell; Joey's parallel deposit/record/create follows the same path |
+| Delete Joey's resource, then Destroy it | same method: `DeleteAsync` (retains claim, `RetrieveClaimed` still returns the photo) then `DestroyAsync` (claim gone, `RetrieveClaimed` throws `ChronicleMediaException`, Russell's claim and retrieval are unaffected) |
+| Make X disappear while Russell retains a claim | same method: `vault.Destroy(photoId)` then `MediaPreservationEvaluator.EvaluateAsync` reports `MediaContentDiagnosis.MissingRequired` for Russell |
+| In a fresh run destroy the final claim during transfer | `RunFinalClaimTransferAsync`: `MediaTransferCoordinator.Copy`/`ClassifyMissingSource` covers source-missing and late-destination-write cases, `ReconcileUnclaimedDestination`, and a paused `VaultTestHook` race destroying Joey's claim mid-copy |
+| Restore B after a later applicable removal through D | same method: `MediaPreservationEvaluator.EvaluateAsync(chronicle, vault, bookmarkB, bookmarkD, …)` asserts `DestructionBookmark`, a single `UnresolvedCopies` entry, `CompleteRemovalClaimed == false`, and `MayExpose` differing by resource |
+
+Both `MemoryVaultSharedPhotoLifecycleHonorsClaimsPendingWorkAndDestruction` and `DiskVaultSharedPhotoLifecycleHonorsClaimsPendingWorkAndDestruction` run the same assertions against the Memory and Disk Vault providers respectively. `NonByteAlignedSyntheticMediaRoundTripsThroughVaultAndHistory` covers the non-byte-aligned photo round trip on both providers.
+
+### Suggestion box note
+
+Carried to [#130](https://github.com/BigRedProf/data/issues/130) in the handoff: `CharlieDiagnoses` (test-only fixture constants) and `MediaContentDiagnosis` (production enum) name the same four failure shapes with different vocabularies and no mapping between them, which will be awkward whenever a future test tries to assert one against the other.
