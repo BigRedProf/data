@@ -1,0 +1,153 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace BigRedProf.Data.Expedition.Fixtures.Test
+{
+	public class FaultBarrierTests
+	{
+		#region tests
+		[Fact]
+		public async Task Pause_DoesNotCompleteUntilRelease()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("persist", FaultBarrierMode.Pause);
+
+				Task reach = barrier.ReachAsync("persist");
+				await barrier.WaitForArrivalAsync("persist");
+
+				Assert.False(reach.IsCompleted);
+
+				barrier.Release("persist");
+				await reach;
+				Assert.True(reach.IsCompletedSuccessfully);
+			}
+		}
+
+		[Fact]
+		public async Task Fail_InjectsFailureAtNamedBoundary()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("persist", FaultBarrierMode.Fail);
+
+				FaultBarrierFailedException exception = await Assert.ThrowsAsync<FaultBarrierFailedException>(
+					() => barrier.ReachAsync("persist")
+				);
+				Assert.Equal("persist", exception.BoundaryName);
+			}
+		}
+
+		[Fact]
+		public async Task Fail_WhilePaused_AbortsTheWaiter()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("persist", FaultBarrierMode.Pause);
+				Task reach = barrier.ReachAsync("persist");
+				await barrier.WaitForArrivalAsync("persist");
+
+				barrier.Fail("persist");
+				FaultBarrierFailedException exception = await Assert.ThrowsAsync<FaultBarrierFailedException>(
+					() => reach
+				);
+				Assert.Equal("persist", exception.BoundaryName);
+			}
+		}
+
+		[Fact]
+		public async Task Kill_AbortsTheNamedBoundary()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("copy", FaultBarrierMode.Kill);
+
+				FaultBarrierKilledException exception = await Assert.ThrowsAsync<FaultBarrierKilledException>(
+					() => barrier.ReachAsync("copy")
+				);
+				Assert.Equal("copy", exception.BoundaryName);
+			}
+		}
+
+		[Fact]
+		public async Task Kill_WhilePaused_AbortsTheWaiter()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("copy", FaultBarrierMode.Pause);
+				Task reach = barrier.ReachAsync("copy");
+				await barrier.WaitForArrivalAsync("copy");
+
+				barrier.Kill("copy");
+				FaultBarrierKilledException exception = await Assert.ThrowsAsync<FaultBarrierKilledException>(
+					() => reach
+				);
+				Assert.Equal("copy", exception.BoundaryName);
+			}
+		}
+
+		[Fact]
+		public async Task Timeout_ProtectsAForgottenPause()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromMilliseconds(200)))
+			{
+				barrier.Script("persist", FaultBarrierMode.Pause);
+				await Assert.ThrowsAsync<TimeoutException>(
+					() => barrier.ReachAsync("persist")
+				);
+			}
+		}
+
+		[Fact]
+		public async Task Cancel_ReleasesAPausedWaiter()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("persist", FaultBarrierMode.Pause);
+				using(CancellationTokenSource cancellation = new CancellationTokenSource())
+				{
+					Task reach = barrier.ReachAsync("persist", cancellation.Token);
+					await barrier.WaitForArrivalAsync("persist");
+					cancellation.Cancel();
+					await Assert.ThrowsAnyAsync<OperationCanceledException>(
+						() => reach
+					);
+				}
+			}
+		}
+
+		[Fact]
+		public async Task Dispose_CancelsAPausedWaiter()
+		{
+			FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5));
+			barrier.Script("persist", FaultBarrierMode.Pause);
+			Task reach = barrier.ReachAsync("persist");
+			await barrier.WaitForArrivalAsync("persist");
+
+			barrier.Dispose();
+			await Assert.ThrowsAnyAsync<OperationCanceledException>(
+				() => reach
+			);
+		}
+
+		[Fact]
+		public async Task Script_AppliesNamedStepsInOrder()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				FaultScript script = new FaultScript();
+				script.AddStep("persist", FaultBarrierMode.Continue);
+				script.AddStep("persist", FaultBarrierMode.Fail);
+				barrier.Apply(script);
+
+				await barrier.ReachAsync("persist");
+				await Assert.ThrowsAsync<FaultBarrierFailedException>(
+					() => barrier.ReachAsync("persist")
+				);
+			}
+		}
+		#endregion
+	}
+}
