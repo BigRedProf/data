@@ -332,7 +332,7 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 						Assert.Equal(3, await successor.AppendAsync(new Code("111")));
 					}
 
-					await Assert.ThrowsAsync<LogStaleSessionException>(
+					await Assert.ThrowsAsync<System.ObjectDisposedException>(
 						async () =>
 						{
 							await retainedWriter.AppendAsync(new Code("000"));

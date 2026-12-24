@@ -241,7 +241,7 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				Assert.Equal(tokenU, state.WriterToken);
 				Assert.Equal(3, state.CommittedBitLength);
 
-				await Assert.ThrowsAsync<LogStaleSessionException>(
+				await Assert.ThrowsAsync<System.ObjectDisposedException>(
 					async () =>
 					{
 						await staleWriter.AppendAsync(new Code("00"));

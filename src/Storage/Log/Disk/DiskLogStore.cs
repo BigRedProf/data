@@ -166,12 +166,12 @@ namespace BigRedProf.Data.Storage.Log
 					bitOffset,
 					bitCount
 				);
-				ThrowIfDestroyedAfterUnlockedRead();
+				ThrowIfUnavailableAfterUnlockedRead();
 				return bits;
 			}
 			catch(Exception)
 			{
-				ThrowIfDestroyedAfterUnlockedRead();
+				ThrowIfUnavailableAfterUnlockedRead();
 				throw;
 			}
 		}
@@ -297,7 +297,7 @@ namespace BigRedProf.Data.Storage.Log
 				}
 				catch(Exception)
 				{
-					ThrowIfDestroyedAfterUnlockedRead();
+					ThrowIfUnavailableAfterUnlockedRead();
 					throw;
 				}
 
@@ -553,6 +553,17 @@ namespace BigRedProf.Data.Storage.Log
 		{
 			if(_destroyed)
 				throw new LogDestroyedException();
+		}
+
+		/// <summary>
+		/// Throws if the store has been closed or the replica has been destroyed.
+		/// </summary>
+		public void ThrowIfClosedOrDestroyed()
+		{
+			lock(_gate)
+			{
+				ThrowIfUnavailable();
+			}
 		}
 
 		/// <summary>
@@ -822,11 +833,11 @@ namespace BigRedProf.Data.Storage.Log
 			}
 		}
 
-		private void ThrowIfDestroyedAfterUnlockedRead()
+		private void ThrowIfUnavailableAfterUnlockedRead()
 		{
 			lock(_gate)
 			{
-				ThrowIfDestroyed();
+				ThrowIfUnavailable();
 			}
 		}
 

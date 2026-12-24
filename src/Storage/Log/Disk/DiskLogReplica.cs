@@ -252,7 +252,7 @@ namespace BigRedProf.Data.Storage.Log
 			if(_disposed)
 				throw new ObjectDisposedException(nameof(DiskLogReplica));
 
-			_store.ThrowIfDestroyed();
+			_store.ThrowIfClosedOrDestroyed();
 		}
 		#endregion
 	}
