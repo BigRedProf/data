@@ -22,11 +22,15 @@ namespace BigRedProf.Data.Storage.Log
 	/// replica stores through a process-wide registry keyed by the canonical
 	/// root path. Default Windows volumes fold those keys with
 	/// <see cref="StringComparer.OrdinalIgnoreCase"/>; other platforms keep
-	/// ordinal case. Multi-process sharing of one root is unsupported; there is no
-	/// lock file or distributed fencing. Registry, root, and store locks are
-	/// acquired only in that order. Retired stores are fenced closed before
-	/// the root registry entry is removed, so a concurrent reopen cannot
-	/// recover an independent store while retained writers remain live.
+	/// ordinal case. The first provider for a root holds
+	/// <c>.brp-disk-log.lock</c> with <see cref="FileShare.None"/> so
+	/// uncoordinated path aliases such as symbolic links, bind mounts,
+	/// junctions, and un-folded case aliases are rejected. The lock file may
+	/// remain on disk after dispose. Multi-process sharing of one root is
+	/// still unsupported. Registry, root, and store locks are acquired only
+	/// in that order. Retired stores are fenced closed before the root
+	/// registry entry is removed, so a concurrent reopen cannot recover an
+	/// independent store while retained writers remain live.
 	///
 	/// Durability depends on the filesystem honoring
 	/// <c>FileStream.Flush(true)</c> and same-volume rename. Directory fsync is
@@ -361,13 +365,48 @@ namespace BigRedProf.Data.Storage.Log
 			lock(RegistryGate)
 			{
 				RootRegistryEntry? entry;
-				if(!Registry.TryGetValue(_rootDirectory, out entry) || entry == null)
+				if(Registry.TryGetValue(_rootDirectory, out entry) && entry != null)
 				{
-					entry = new RootRegistryEntry();
-					Registry[_rootDirectory] = entry;
+					entry.RefCount++;
+					return;
 				}
 
-				entry.RefCount++;
+				FileStream lockStream = AcquireRootLock(_rootDirectory);
+				bool registered = false;
+				try
+				{
+					entry = new RootRegistryEntry(lockStream);
+					Registry[_rootDirectory] = entry;
+					registered = true;
+					entry.RefCount++;
+				}
+				catch
+				{
+					if(!registered)
+						lockStream.Dispose();
+					throw;
+				}
+			}
+		}
+
+		private static FileStream AcquireRootLock(string rootDirectory)
+		{
+			string lockPath = DiskLogLayout.GetRootLockPath(rootDirectory);
+			try
+			{
+				return new FileStream(
+					lockPath,
+					FileMode.OpenOrCreate,
+					FileAccess.ReadWrite,
+					FileShare.None
+				);
+			}
+			catch(Exception exception)
+			{
+				throw DiskLogLayout.WrapStorageAccess(
+					"The disk log provider root is already open or unavailable.",
+					exception
+				);
 			}
 		}
 
@@ -375,38 +414,44 @@ namespace BigRedProf.Data.Storage.Log
 		{
 			List<DiskLogStore>? toClose = null;
 			List<List<DiskLogStore.Waiter>>? closedWaiters = null;
-			lock(RegistryGate)
+			try
 			{
-				RootRegistryEntry? entry;
-				if(!Registry.TryGetValue(_rootDirectory, out entry) || entry == null)
-					return;
-
-				entry.RefCount--;
-				if(entry.RefCount > 0)
-					return;
-
-				Action? pause = BeforeFenceRetiredStores;
-				if(pause != null)
-					pause();
-
-				lock(entry.Gate)
+				lock(RegistryGate)
 				{
-					toClose = new List<DiskLogStore>(entry.Stores.Values);
-					closedWaiters = new List<List<DiskLogStore.Waiter>>();
-					for(int i = 0; i < toClose.Count; ++i)
-						closedWaiters.Add(toClose[i].FenceClosed());
+					RootRegistryEntry? entry;
+					if(!Registry.TryGetValue(_rootDirectory, out entry) || entry == null)
+						return;
 
-					entry.Stores.Clear();
+					entry.RefCount--;
+					if(entry.RefCount > 0)
+						return;
+
+					Action? pause = BeforeFenceRetiredStores;
+					if(pause != null)
+						pause();
+
+					lock(entry.Gate)
+					{
+						toClose = new List<DiskLogStore>(entry.Stores.Values);
+						closedWaiters = new List<List<DiskLogStore.Waiter>>();
+						for(int i = 0; i < toClose.Count; ++i)
+							closedWaiters.Add(toClose[i].FenceClosed());
+
+						entry.Stores.Clear();
+					}
+
+					Registry.Remove(_rootDirectory);
+					entry.ReleaseRootLock();
 				}
-
-				Registry.Remove(_rootDirectory);
 			}
-
-			if(closedWaiters == null)
-				return;
-
-			for(int i = 0; i < closedWaiters.Count; ++i)
-				DiskLogStore.WakeClosedWaiters(closedWaiters[i]);
+			finally
+			{
+				if(closedWaiters != null)
+				{
+					for(int i = 0; i < closedWaiters.Count; ++i)
+						DiskLogStore.WakeClosedWaiters(closedWaiters[i]);
+				}
+			}
 		}
 
 		private RootRegistryEntry GetRegisteredRoot()
@@ -488,11 +533,15 @@ namespace BigRedProf.Data.Storage.Log
 		private sealed class RootRegistryEntry
 		{
 			#region constructors
-			public RootRegistryEntry()
+			public RootRegistryEntry(FileStream lockStream)
 			{
+				if(lockStream == null)
+					throw new ArgumentNullException(nameof(lockStream));
+
 				Gate = new object();
 				Stores = new Dictionary<Guid, DiskLogStore>();
 				RefCount = 0;
+				_lockStream = lockStream;
 			}
 			#endregion
 
@@ -500,6 +549,17 @@ namespace BigRedProf.Data.Storage.Log
 			public readonly object Gate;
 			public readonly Dictionary<Guid, DiskLogStore> Stores;
 			public int RefCount;
+			private FileStream? _lockStream;
+			#endregion
+
+			#region methods
+			public void ReleaseRootLock()
+			{
+				FileStream? lockStream = _lockStream;
+				_lockStream = null;
+				if(lockStream != null)
+					lockStream.Dispose();
+			}
 			#endregion
 		}
 		#endregion

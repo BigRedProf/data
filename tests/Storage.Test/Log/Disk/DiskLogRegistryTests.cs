@@ -195,6 +195,75 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 		}
 
 		[Fact]
+		public async Task SymbolicLinkRootAliasIsRejectedUntilTheOwnerDisposes()
+		{
+			if(RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+				return;
+
+			string parent = Path.Combine(
+				Path.GetTempPath(),
+				"brp-disk-log-symlink-root"
+			);
+			string realRoot = Path.Combine(parent, "real");
+			string linkRoot = Path.Combine(parent, "alias");
+
+			if(Directory.Exists(parent))
+				Directory.Delete(parent, true);
+
+			Directory.CreateDirectory(realRoot);
+			Directory.CreateSymbolicLink(linkRoot, realRoot);
+
+			DiskLogProvider? owner = null;
+			try
+			{
+				owner = new DiskLogProvider(realRoot);
+				LogDefinition definition = LogTestHelpers.CreateDefinition(
+					LogTestHelpers.PrimaryLogId,
+					8
+				);
+				ILog ownedLog = await owner.CreateLogAsync(
+					definition,
+					LogTestHelpers.EmptyToken()
+				);
+				await using(ILogWriter writer = await ownedLog.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					Assert.Equal(3, await writer.AppendAsync(new Code("111")));
+				}
+
+				LogUnavailableException aliasFailure = Assert.Throws<LogUnavailableException>(
+					() =>
+					{
+						DiskLogProvider alias = new DiskLogProvider(linkRoot);
+						alias.Dispose();
+					}
+				);
+				Assert.NotNull(aliasFailure.InnerException);
+
+				ILogReplica ownedReplica = ((LogHandle)ownedLog).Replica;
+				Assert.Equal(3, await ownedLog.GetCommittedBitLengthAsync());
+				Assert.Equal(new Code("111"), await ownedReplica.ReadExactlyAsync(0, 3));
+
+				owner.Dispose();
+				owner = null;
+
+				using(DiskLogProvider aliasProvider = new DiskLogProvider(linkRoot))
+				{
+					ILog aliasLog = await aliasProvider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+					ILogReplica aliasReplica = ((LogHandle)aliasLog).Replica;
+					Assert.Equal(3, await aliasLog.GetCommittedBitLengthAsync());
+					Assert.Equal(new Code("111"), await aliasReplica.ReadExactlyAsync(0, 3));
+				}
+			}
+			finally
+			{
+				if(owner != null)
+					owner.Dispose();
+				if(Directory.Exists(parent))
+					Directory.Delete(parent, true);
+			}
+		}
+
+		[Fact]
 		public async Task ConcurrentOpensRecoverOneSharedStoreAndExclusiveWriter()
 		{
 			using(DiskLogTestHarness harness = new DiskLogTestHarness())

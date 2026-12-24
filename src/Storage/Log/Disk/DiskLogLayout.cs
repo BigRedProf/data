@@ -15,6 +15,7 @@ namespace BigRedProf.Data.Storage.Log
 	/// logs/&lt;log-id&gt;/segments/&lt;n&gt;      packed bits for one logical segment
 	/// logs/&lt;log-id&gt;/digests/&lt;n&gt;       sealed-segment digest evidence
 	/// logs/&lt;log-id&gt;/staging/            private append and metadata staging
+	/// .brp-disk-log.lock                 exclusive root lock; not a log artifact
 	///
 	/// Membership probes use <see cref="File.GetAttributes(string)"/> so access
 	/// failures cannot masquerade as absence.
@@ -30,6 +31,7 @@ namespace BigRedProf.Data.Storage.Log
 		internal const string DigestsDirectoryName = "digests";
 		internal const string StagingDirectoryName = "staging";
 		internal const string AccessProbeName = ".log-access-probe";
+		internal const string RootLockFileName = ".brp-disk-log.lock";
 		internal const int StreamChunkBits = 64 * 1024;
 		#endregion
 
@@ -42,6 +44,17 @@ namespace BigRedProf.Data.Storage.Log
 		public static string GetLogsRoot(string rootDirectory)
 		{
 			return Path.Combine(rootDirectory, LogsDirectoryName);
+		}
+
+		/// <summary>
+		/// Returns the exclusive root lock file path. This file is not a log
+		/// directory or recovery artifact.
+		/// </summary>
+		/// <param name="rootDirectory">The provider root. Must not be null.</param>
+		/// <returns>The root lock file path.</returns>
+		public static string GetRootLockPath(string rootDirectory)
+		{
+			return Path.Combine(rootDirectory, RootLockFileName);
 		}
 
 		/// <summary>
