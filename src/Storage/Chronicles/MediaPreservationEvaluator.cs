@@ -1,4 +1,5 @@
 using BigRedProf.Data.Core;
+using BigRedProf.Data.Storage.Log;
 using BigRedProf.Data.Storage.Vault;
 using System;
 using System.Collections.Generic;
@@ -85,12 +86,22 @@ namespace BigRedProf.Data.Storage.Chronicles
 				throw new ArgumentNullException(nameof(managedCopies));
 
 			ChronicleHistory.EnsurePackRats(chronicle.PiedPiper);
-			ValidateBookmarkIdentity(chronicle, historyBookmark, "B");
+			await ValidateBookmarkAsync(
+				chronicle,
+				historyBookmark,
+				"B",
+				cancellationToken
+			).ConfigureAwait(false);
 
 			ChronicleBookmark destructionBoundary;
 			if(destructionBookmark != null)
 			{
-				ValidateBookmarkIdentity(chronicle, destructionBookmark, "D");
+				await ValidateBookmarkAsync(
+					chronicle,
+					destructionBookmark,
+					"D",
+					cancellationToken
+				).ConfigureAwait(false);
 				destructionBoundary = destructionBookmark;
 			}
 			else
@@ -189,18 +200,24 @@ namespace BigRedProf.Data.Storage.Chronicles
 				findings,
 				managedCopies,
 				unresolved,
-				pendingWork
+				pendingWork,
+				atD
 			);
 
+			// CompleteRemovalClaimed means every unshared removal obligation is met.
+			// A destroyed resource may still share a Code with a live claim; those
+			// bytes are intentionally retained, so HonorRemoval stays true for
+			// MayExpose while CompleteRemovalClaimed can still become true.
 			bool completeRemoval = unresolved.Count == 0 && destructionEvidenceFresh;
 			if(completeRemoval)
 			{
 				for(int i = 0; i < findings.Count; ++i)
 				{
-					if(
-						findings[i].HonorRemoval
-						&& findings[i].Diagnosis != MediaContentDiagnosis.IntentionallyDestroyed
-					)
+					if(!findings[i].HonorRemoval || findings[i].ContentId == null)
+						continue;
+					if(atD.HasClaim(findings[i].ContentId!))
+						continue;
+					if(findings[i].Diagnosis != MediaContentDiagnosis.IntentionallyDestroyed)
 					{
 						completeRemoval = false;
 						break;
@@ -258,13 +275,16 @@ namespace BigRedProf.Data.Storage.Chronicles
 			List<MediaResourceFinding> findings,
 			IReadOnlyList<MediaManagedCopy> managedCopies,
 			List<MediaManagedCopy> unresolved,
-			MediaPendingWork? pendingWork
+			MediaPendingWork? pendingWork,
+			MediaClaimLedger atD
 		)
 		{
 			for(int findingIndex = 0; findingIndex < findings.Count; ++findingIndex)
 			{
 				MediaResourceFinding finding = findings[findingIndex];
 				if(!finding.HonorRemoval || finding.ContentId == null)
+					continue;
+				if(atD.HasClaim(finding.ContentId))
 					continue;
 
 				MediaContentDiagnosis copyDiagnosis = finding.Diagnosis;
@@ -486,16 +506,28 @@ namespace BigRedProf.Data.Storage.Chronicles
 			reportedResources.Add(resource.ResourceId);
 		}
 
-		private static void ValidateBookmarkIdentity(
+		private static async ValueTask ValidateBookmarkAsync(
 			Chronicle chronicle,
 			ChronicleBookmark bookmark,
-			string boundaryName
+			string boundaryName,
+			CancellationToken cancellationToken
 		)
 		{
 			if(bookmark.ChronicleLogId != chronicle.ChronicleLogId)
 			{
 				throw new ChronicleInvalidBookmarkException(
 					"Boundary " + boundaryName + " belongs to a different Chronicle history."
+				);
+			}
+
+			LogBookmark actual = await chronicle.Log.Integrity.GetBookmarkAsync(
+				bookmark.BitOffset,
+				cancellationToken
+			).ConfigureAwait(false);
+			if(!actual.Equals(bookmark.LogBookmark))
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"Boundary " + boundaryName + " checksum does not match this Chronicle prefix."
 				);
 			}
 		}

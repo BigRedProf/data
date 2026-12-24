@@ -86,7 +86,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 		}
 
 		/// <summary>
-		/// True only when complete removal was actually established.
+		/// True only when every unshared removal obligation is verified complete.
+		/// A Code still claimed by a live resource is intentionally retained and
+		/// does not by itself keep this flag false.
 		/// </summary>
 		public bool CompleteRemovalClaimed
 		{

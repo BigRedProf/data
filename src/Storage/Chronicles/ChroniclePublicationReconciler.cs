@@ -17,6 +17,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		private readonly IPiedPiper _piedPiper;
 		private readonly TextTrail _requestStoryId;
 		private readonly Dictionary<Guid, ChronicleBookmark> _committedRequests;
+		private readonly SemaphoreSlim _publishGate;
 		private Chronicle? _writer;
 		private Guid? _pendingRequestId;
 		private bool _paused;
@@ -46,6 +47,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			_piedPiper = piedPiper;
 			_requestStoryId = requestStoryId;
 			_committedRequests = new Dictionary<Guid, ChronicleBookmark>();
+			_publishGate = new SemaphoreSlim(1, 1);
 			_writer = null;
 			_pendingRequestId = null;
 			_paused = false;
@@ -124,36 +126,43 @@ namespace BigRedProf.Data.Storage.Chronicles
 		{
 			if(draft == null)
 				throw new ArgumentNullException(nameof(draft));
-			if(_paused)
-				throw new ChroniclePublicationPausedException();
-			if(_writer == null)
-			{
-				throw new ChronicleWriterRequiredException();
-			}
 
-			ChronicleBookmark? existing;
-			if(TryGetCommitted(requestId, out existing) && existing != null)
-				return existing;
-
-			_pendingRequestId = requestId;
+			await _publishGate.WaitAsync(cancellationToken).ConfigureAwait(false);
 			try
 			{
-				ChronicleBookmark bookmark = await draft.PublishAsync(
-					cancellationToken
-				).ConfigureAwait(false);
-				_committedRequests[requestId] = bookmark;
-				_pendingRequestId = null;
-				return bookmark;
+				if(_paused)
+					throw new ChroniclePublicationPausedException();
+				if(_writer == null)
+					throw new ChronicleWriterRequiredException();
+
+				ChronicleBookmark? existing;
+				if(TryGetCommitted(requestId, out existing) && existing != null)
+					return existing;
+
+				_pendingRequestId = requestId;
+				try
+				{
+					ChronicleBookmark bookmark = await draft.PublishAsync(
+						cancellationToken
+					).ConfigureAwait(false);
+					_committedRequests[requestId] = bookmark;
+					_pendingRequestId = null;
+					return bookmark;
+				}
+				catch(ChronicleUnknownOutcomeException)
+				{
+					_paused = true;
+					throw;
+				}
+				catch(LogUnknownOutcomeException)
+				{
+					_paused = true;
+					throw;
+				}
 			}
-			catch(ChronicleUnknownOutcomeException)
+			finally
 			{
-				_paused = true;
-				throw;
-			}
-			catch(LogUnknownOutcomeException)
-			{
-				_paused = true;
-				throw;
+				_publishGate.Release();
 			}
 		}
 
@@ -171,8 +180,16 @@ namespace BigRedProf.Data.Storage.Chronicles
 				);
 			}
 
-			_pendingRequestId = requestId;
-			_paused = true;
+			_publishGate.Wait();
+			try
+			{
+				_pendingRequestId = requestId;
+				_paused = true;
+			}
+			finally
+			{
+				_publishGate.Release();
+			}
 		}
 
 		/// <summary>
@@ -182,6 +199,23 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// <returns>The reconciliation result.</returns>
 		public async ValueTask<ChronicleReconciliationResult> RecoverAndReconcileAsync(
 			CancellationToken cancellationToken = default
+		)
+		{
+			await _publishGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+			try
+			{
+				return await RecoverAndReconcileUnlockedAsync(
+					cancellationToken
+				).ConfigureAwait(false);
+			}
+			finally
+			{
+				_publishGate.Release();
+			}
+		}
+
+		private async ValueTask<ChronicleReconciliationResult> RecoverAndReconcileUnlockedAsync(
+			CancellationToken cancellationToken
 		)
 		{
 			ChronicleHistory.ChronicleReplayResult replay =
