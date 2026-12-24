@@ -21,6 +21,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BigRedProf.Data.Tape.S3", "
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BigRedProf.Data.Tape.S3.Test", "..\tests\Tape.S3.Test\BigRedProf.Data.Tape.S3.Test.csproj", "{F6E5D4C3-B2A1-4F9E-8D7C-6B5A4F3E2D1C}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BigRedProf.Data.Storage", "Storage\BigRedProf.Data.Storage.csproj", "{B7E4C1A0-8D2F-4E91-A3C5-134000000001}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BigRedProf.Data.Storage.Test", "..\tests\Storage.Test\BigRedProf.Data.Storage.Test.csproj", "{B7E4C1A0-8D2F-4E91-A3C5-134000000002}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -63,6 +67,14 @@ Global
 		{F6E5D4C3-B2A1-4F9E-8D7C-6B5A4F3E2D1C}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F6E5D4C3-B2A1-4F9E-8D7C-6B5A4F3E2D1C}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{F6E5D4C3-B2A1-4F9E-8D7C-6B5A4F3E2D1C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000001}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000001}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000001}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000001}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000002}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000002}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000002}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B7E4C1A0-8D2F-4E91-A3C5-134000000002}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
