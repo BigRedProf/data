@@ -85,8 +85,9 @@ namespace BigRedProf.Data.Storage.Stories
 			if(_hasCachedModel)
 				return true;
 
-			await FillAvailableAsync(cancellationToken).ConfigureAwait(false);
-			DecodeAttempt attempt = TryDecode();
+			DecodeAttempt attempt = await DecodeAvailableAsync(
+				cancellationToken
+			).ConfigureAwait(false);
 			if(attempt.IsComplete)
 			{
 				Cache(attempt);
@@ -108,8 +109,9 @@ namespace BigRedProf.Data.Storage.Stories
 				if(_hasCachedModel)
 					return DeliverCached();
 
-				await FillAvailableAsync(cancellationToken).ConfigureAwait(false);
-				DecodeAttempt attempt = TryDecode();
+				DecodeAttempt attempt = await DecodeAvailableAsync(
+					cancellationToken
+				).ConfigureAwait(false);
 				if(attempt.IsComplete)
 				{
 					Cache(attempt);
@@ -143,13 +145,22 @@ namespace BigRedProf.Data.Storage.Stories
 		#endregion
 
 		#region private methods
-		private async ValueTask FillAvailableAsync(CancellationToken cancellationToken)
+		private async ValueTask<DecodeAttempt> DecodeAvailableAsync(
+			CancellationToken cancellationToken
+		)
 		{
 			while(true)
 			{
+				if(_buffer.Length > 0)
+				{
+					DecodeAttempt attempt = TryDecode();
+					if(attempt.IsComplete)
+						return attempt;
+				}
+
 				int remainingCapacity = Code.MaxLength - _buffer.Length;
 				if(remainingCapacity <= 0)
-					return;
+					return DecodeAttempt.Incomplete();
 
 				int chunkBits = remainingCapacity > ReadChunkBits
 					? ReadChunkBits
@@ -159,7 +170,7 @@ namespace BigRedProf.Data.Storage.Stories
 					cancellationToken
 				).ConfigureAwait(false);
 				if(bits.Length == 0)
-					return;
+					return DecodeAttempt.Incomplete();
 
 				_buffer.Append(bits);
 			}
@@ -167,7 +178,7 @@ namespace BigRedProf.Data.Storage.Stories
 
 		private DecodeAttempt TryDecode()
 		{
-			StoryBoundedBitReader bitReader = new StoryBoundedBitReader(_buffer.Bits);
+			StoryBoundedBitReader bitReader = new StoryBoundedBitReader(_buffer);
 			try
 			{
 				T model = _packRat.UnpackModel(bitReader);

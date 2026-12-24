@@ -10,34 +10,20 @@ namespace BigRedProf.Data.Storage.Stories
 	/// </summary>
 	internal sealed class StoryBoundedBitReader : BitStream
 	{
-		#region static fields
-		private static readonly byte[] _bitMask = new byte[]
-		{
-			0b00000001,
-			0b00000010,
-			0b00000100,
-			0b00001000,
-			0b00010000,
-			0b00100000,
-			0b01000000,
-			0b10000000
-		};
-		#endregion
-
 		#region fields
-		private readonly Code _bits;
+		private readonly StoryBitBuffer _buffer;
 		#endregion
 
 		#region constructors
 		/// <summary>
 		/// Wraps the exact bits available for one decode attempt.
 		/// </summary>
-		/// <param name="bits">The committed bits. Must not be null.</param>
-		public StoryBoundedBitReader(Code bits)
+		/// <param name="buffer">The committed bits. Must not be null.</param>
+		public StoryBoundedBitReader(StoryBitBuffer buffer)
 		{
-			if(bits == null)
-				throw new ArgumentNullException(nameof(bits));
-			_bits = bits;
+			if(buffer == null)
+				throw new ArgumentNullException(nameof(buffer));
+			_buffer = buffer;
 		}
 		#endregion
 
@@ -82,7 +68,7 @@ namespace BigRedProf.Data.Storage.Stories
 			RunIo(
 				delegate()
 				{
-					long remaining = _bits.Length - Position;
+					long remaining = _buffer.Length - Position;
 					if(bitCount > remaining)
 						throw new EndOfStreamException();
 
@@ -113,7 +99,7 @@ namespace BigRedProf.Data.Storage.Stories
 			RunIo(
 				delegate()
 				{
-					long remaining = _bits.Length - Position;
+					long remaining = _buffer.Length - Position;
 					if(skipped > remaining)
 						throw new EndOfStreamException();
 
@@ -137,22 +123,9 @@ namespace BigRedProf.Data.Storage.Stories
 		{
 			CodeBuilder builder = new CodeBuilder(bitCount);
 			for(int i = 0; i < bitCount; ++i)
-			{
-				int absoluteOffset = bitOffset + i;
-				builder[i] = GetBit(absoluteOffset);
-			}
+				builder[i] = _buffer.GetBit(bitOffset + i);
 
 			return builder.Build();
-		}
-
-		private Bit GetBit(int bitOffset)
-		{
-			byte packed = _bits.GetByte(bitOffset / 8);
-			byte bitMask = _bitMask[bitOffset % 8];
-			if((packed & bitMask) == 0)
-				return 0;
-
-			return 1;
 		}
 		#endregion
 	}
