@@ -7,7 +7,7 @@ using System.Text;
 
 namespace BigRedProf.Data.Core
 {
-	public class TextTrail
+	public class TextTrail : IEquatable<TextTrail>
 	{
 		#region static fields
 		private static readonly IPiedPiper _piedPiper;
@@ -71,7 +71,44 @@ namespace BigRedProf.Data.Core
 		}
 		#endregion
 
+		#region IEquatable<TextTrail> methods
+		public bool Equals(TextTrail? other)
+		{
+			if(other == null)
+				return false;
+
+			if(ReferenceEquals(this, other))
+				return true;
+
+			if(_trail.Count != other._trail.Count)
+				return false;
+
+			for(int i = 0; i < _trail.Count; ++i)
+			{
+				if(!string.Equals(_trail[i], other._trail[i], StringComparison.Ordinal))
+					return false;
+			}
+
+			return true;
+		}
+		#endregion
+
 		#region object methods
+		public override bool Equals(object? obj)
+		{
+			return Equals(obj as TextTrail);
+		}
+
+		public override int GetHashCode()
+		{
+			HashCode hashCode = new HashCode();
+			hashCode.Add(_trail.Count);
+			for(int i = 0; i < _trail.Count; ++i)
+				hashCode.Add(_trail[i], StringComparer.Ordinal);
+
+			return hashCode.ToHashCode();
+		}
+
 		public override string ToString()
 		{
 			return ToStringRepresentation(this, '/');

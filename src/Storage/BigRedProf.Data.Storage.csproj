@@ -11,8 +11,4 @@
 		<ProjectReference Include="..\Core\BigRedProf.Data.Core.csproj" />
 	</ItemGroup>
 
-	<ItemGroup>
-		<InternalsVisibleTo Include="BigRedProf.Data.Storage.Test" />
-	</ItemGroup>
-
 </Project>
