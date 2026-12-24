@@ -267,7 +267,7 @@ namespace BigRedProf.Data.Storage.Vault
 				if (_finalized)
 					throw new InvalidOperationException("The hasher has already been finalized.");
 
-				int expectedPackedByteCount = VaultBitTransfer.GetPackedByteCount(bitLength);
+				long expectedPackedByteCount = VaultBitTransfer.GetPackedByteCount64(bitLength);
 				if (_packedByteCount != expectedPackedByteCount)
 				{
 					throw new VaultIntegrityException(

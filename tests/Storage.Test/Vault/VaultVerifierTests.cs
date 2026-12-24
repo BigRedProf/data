@@ -95,6 +95,34 @@ namespace BigRedProf.Data.StorageTest
 			);
 		}
 
+		[Fact]
+		public void PackedByteCount64_SupportsLengthsBeyondIntMaxValueBytes()
+		{
+			long bitLength = ((long)int.MaxValue + 1L) * 8L;
+			Assert.Equal((long)int.MaxValue + 1L, VaultBitTransfer.GetPackedByteCount64(bitLength));
+			Assert.Throws<ArgumentOutOfRangeException>(
+				delegate()
+				{
+					VaultBitTransfer.GetPackedByteCount(bitLength);
+				}
+			);
+		}
+
+		[Fact]
+		public void FinalizeDigest_DoesNotRejectHugeBitLengthWith32BitPackedCount()
+		{
+			long bitLength = ((long)int.MaxValue + 1L) * 8L;
+			using (VaultVerifier.VaultIdentityHasher hasher = new VaultVerifier.VaultIdentityHasher(MultihashAlgorithm.Sha256))
+			{
+				Assert.Throws<VaultIntegrityException>(
+					delegate()
+					{
+						hasher.FinalizeDigest(bitLength);
+					}
+				);
+			}
+		}
+
 		private static Code CreateDeterministicCode(int length)
 		{
 			if (length == 0)

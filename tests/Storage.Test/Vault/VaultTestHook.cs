@@ -93,6 +93,14 @@ namespace BigRedProf.Data.StorageTest
 			}
 		}
 
+		public void ClearFaults()
+		{
+			lock (_sync)
+			{
+				_faults.Clear();
+			}
+		}
+
 		public IReadOnlyList<VaultFaultPoint> Points
 		{
 			get
