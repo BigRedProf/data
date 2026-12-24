@@ -4,7 +4,8 @@ using System;
 namespace BigRedProf.Data.Storage.Chronicles
 {
 	/// <summary>
-	/// Packs a StoryDefinitions record: TextTrail directly, then the Code token.
+	/// Packs a StoryDefinitions record: TextTrail directly, the Code token, then the agreed
+	/// schema identifier behind a presence bit.
 	/// </summary>
 	internal sealed class ChronicleStoryDefinitionPackRat : PackRat<ChronicleStoryDefinition>
 	{
@@ -37,6 +38,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 			PackRat<Code> codePackRat = PiedPiper.GetPackRat<Code>(CoreSchema.Code);
 			trailPackRat.PackModel(stream, model.StoryId);
 			codePackRat.PackModel(stream, model.Token);
+			PiedPiper.GetPackRat<bool>(CoreSchema.Boolean).PackModel(stream, model.SchemaId.HasValue);
+			if(model.SchemaId.HasValue)
+				PiedPiper.GetPackRat<Guid>(CoreSchema.Guid).PackModel(stream, model.SchemaId.Value);
 		}
 
 		/// <inheritdoc/>
@@ -51,7 +55,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 			PackRat<Code> codePackRat = PiedPiper.GetPackRat<Code>(CoreSchema.Code);
 			TextTrail storyId = trailPackRat.UnpackModel(stream);
 			Code token = codePackRat.UnpackModel(stream);
-			return new ChronicleStoryDefinition(storyId, token);
+			Guid? schemaId = null;
+			if(PiedPiper.GetPackRat<bool>(CoreSchema.Boolean).UnpackModel(stream))
+				schemaId = PiedPiper.GetPackRat<Guid>(CoreSchema.Guid).UnpackModel(stream);
+			return new ChronicleStoryDefinition(storyId, token, schemaId);
 		}
 		#endregion
 	}

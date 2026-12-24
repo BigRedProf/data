@@ -18,9 +18,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 		private readonly Chronicle _chronicle;
 		private readonly TextTrail _storyId;
 		private readonly PackRat<T> _packRat;
+		private readonly Guid _schemaId;
 		private readonly ChronicleTransactionReader _transactionReader;
 		private readonly Queue<Code> _pendingScribbles;
-		private readonly List<Code> _deliveredScribbles;
+		private readonly List<Code>? _deliveredScribbles;
+		private readonly HistoryTree _deliveredHistory;
 		private readonly Guid _logicalLogId;
 		private long _bitOffset;
 		private bool _hasCachedModel;
@@ -36,10 +38,12 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// <param name="chronicle">The Chronicle. Must not be null.</param>
 		/// <param name="storyId">The constituent Story identifier. Must not be null.</param>
 		/// <param name="packRat">The resolved PackRat. Must not be null.</param>
+		/// <param name="schemaId">The schema the caller brought.</param>
 		public ChronicleVirtualStoryteller(
 			Chronicle chronicle,
 			TextTrail storyId,
 			PackRat<T> packRat,
+			Guid schemaId,
 			ChronicleTransactionReader transactionReader
 		)
 		{
@@ -54,9 +58,14 @@ namespace BigRedProf.Data.Storage.Chronicles
 			_chronicle = chronicle;
 			_storyId = storyId;
 			_packRat = packRat;
+			_schemaId = schemaId;
 			_transactionReader = transactionReader;
 			_pendingScribbles = new Queue<Code>();
-			_deliveredScribbles = new List<Code>();
+			_deliveredScribbles =
+				chronicle.Log.Definition.IntegrityVersion == LogIntegrityProfile.WholePrefixVersion
+					? new List<Code>()
+					: null;
+			_deliveredHistory = new HistoryTree();
 			_logicalLogId = ChronicleIdentity.DeriveConstituentLogId(
 				chronicle.ChronicleLogId,
 				storyId,
@@ -128,8 +137,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 			ThrowIfDisposed();
 			cancellationToken.ThrowIfCancellationRequested();
 
-			Code prefix = ConcatenateDeliveredPrefix();
-			Multihash checksum = LogIntegrityProfile.ComputeBookmarkChecksum(prefix);
+			Multihash checksum = _deliveredScribbles == null
+				? _deliveredHistory.GetChecksum()
+				: LogIntegrityProfile.ComputeBookmarkChecksum(ConcatenateDeliveredPrefix(_deliveredScribbles));
 			LogBookmark bookmark = new LogBookmark(_logicalLogId, _bitOffset, checksum);
 			return new ValueTask<LogBookmark>(bookmark);
 		}
@@ -190,7 +200,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 			{
 				ChronicleEntry entry = transaction.Entries[i];
 				if(entry.StoryId != null && entry.StoryId.Equals(_storyId))
+				{
+					// The Story may have been defined after this Storyteller opened.
+					_transactionReader.Tokens.RequireSchema(_storyId, _schemaId);
 					_pendingScribbles.Enqueue(entry.Scribble);
+				}
 			}
 		}
 
@@ -199,7 +213,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 			T model = _cachedModel;
 			int bitCount = _cachedBitCount;
 			Code scribble = _pendingScribbles.Dequeue();
-			_deliveredScribbles.Add(scribble);
+			if(_deliveredScribbles == null)
+				_deliveredHistory.Append(scribble);
+			else
+				_deliveredScribbles.Add(scribble);
 			_bitOffset = checked(_bitOffset + bitCount);
 			_hasCachedModel = false;
 			_cachedModel = default!;
@@ -207,12 +224,12 @@ namespace BigRedProf.Data.Storage.Chronicles
 			return model;
 		}
 
-		private Code ConcatenateDeliveredPrefix()
+		private static Code ConcatenateDeliveredPrefix(List<Code> deliveredScribbles)
 		{
-			if(_deliveredScribbles.Count == 0)
+			if(deliveredScribbles.Count == 0)
 				return new Code(0);
 
-			Code[] parts = _deliveredScribbles.ToArray();
+			Code[] parts = deliveredScribbles.ToArray();
 			return ChronicleBitCodec.Concatenate(parts);
 		}
 

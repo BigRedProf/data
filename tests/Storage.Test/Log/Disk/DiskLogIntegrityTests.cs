@@ -18,7 +18,8 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				ILog log = await harness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
 					8,
-					LogTestHelpers.EmptyToken()
+					LogTestHelpers.EmptyToken(),
+					LogIntegrityProfile.WholePrefixVersion
 				);
 
 				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -73,7 +74,8 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				ILog log = await harness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
 					8,
-					LogTestHelpers.EmptyToken()
+					LogTestHelpers.EmptyToken(),
+					LogIntegrityProfile.WholePrefixVersion
 				);
 
 				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -122,7 +124,8 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				ILog source = await sourceHarness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
 					8,
-					LogTestHelpers.EmptyToken()
+					LogTestHelpers.EmptyToken(),
+					LogIntegrityProfile.WholePrefixVersion
 				);
 
 				await using(ILogWriter writer = await source.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -135,7 +138,8 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				ILog destination = await destinationHarness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
 					8,
-					LogTestHelpers.EmptyToken()
+					LogTestHelpers.EmptyToken(),
+					LogIntegrityProfile.WholePrefixVersion
 				);
 
 				ILogReplica sourceReplica = ((LogHandle)source).Replica;

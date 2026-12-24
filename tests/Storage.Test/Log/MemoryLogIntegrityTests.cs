@@ -17,7 +17,8 @@ namespace BigRedProf.Data.Storage.Test.Log
 				provider,
 				LogTestHelpers.PrimaryLogId,
 				8,
-				LogTestHelpers.EmptyToken()
+				LogTestHelpers.EmptyToken(),
+					LogIntegrityProfile.WholePrefixVersion
 			);
 
 			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -242,7 +243,8 @@ namespace BigRedProf.Data.Storage.Test.Log
 				provider,
 				LogTestHelpers.PrimaryLogId,
 				8,
-				LogTestHelpers.EmptyToken()
+				LogTestHelpers.EmptyToken(),
+					LogIntegrityProfile.WholePrefixVersion
 			);
 
 			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))

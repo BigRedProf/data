@@ -16,6 +16,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		private readonly Chronicle _chronicle;
 		private readonly List<ChronicleDraftEntry> _entries;
 		private readonly Dictionary<TextTrail, Code> _pendingDefinitions;
+		private readonly Dictionary<TextTrail, Guid?> _pendingSchemas;
 		private readonly PackRat<ChronicleStoryDefinition> _definitionPackRat;
 		private bool _submitted;
 		private IReadOnlyList<ChronicleDraftEntry>? _frozenEntries;
@@ -34,6 +35,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			_chronicle = chronicle;
 			_entries = new List<ChronicleDraftEntry>();
 			_pendingDefinitions = new Dictionary<TextTrail, Code>();
+			_pendingSchemas = new Dictionary<TextTrail, Guid?>();
 			_definitionPackRat = chronicle.PiedPiper.GetPackRat<ChronicleStoryDefinition>(
 				ChronicleConstants.StoryDefinitionSchemaId
 			);
@@ -62,6 +64,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			if(!_chronicle.DraftKnowsStory(storyId, this))
 				throw new ChronicleUnknownStoryException(storyId);
 
+			RequireSchema(storyId, schemaId);
 			PackRat<T> packRat = _chronicle.PiedPiper.GetPackRat<T>(schemaId);
 			if(packRat == null)
 			{
@@ -78,9 +81,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// </summary>
 		/// <param name="storyId">The Story identifier. Must not be null.</param>
 		/// <param name="token">The token. Must not be null.</param>
+		/// <param name="schemaId">The agreed schema of the Story's scribbles, when recorded.</param>
 		public void DefineToken(
 			TextTrail storyId,
-			Code token
+			Code token,
+			Guid? schemaId = null
 		)
 		{
 			if(storyId == null)
@@ -89,7 +94,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 				throw new ArgumentNullException(nameof(token));
 
 			ThrowIfSubmitted();
-			ChronicleStoryDefinition definition = new ChronicleStoryDefinition(storyId, token);
+			ChronicleStoryDefinition definition = new ChronicleStoryDefinition(
+				storyId,
+				token,
+				schemaId
+			);
 			Code packed = ChronicleBitCodec.PackModel(_definitionPackRat, definition);
 			if(packed.Length == 0)
 				throw new ChronicleZeroBitScribbleException();
@@ -98,6 +107,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			{
 				ThrowIfSubmittedUnlocked();
 				_pendingDefinitions[storyId] = token;
+				_pendingSchemas[storyId] = schemaId;
 				_entries.Add(
 					new ChronicleDraftEntry(
 						ChronicleConstants.StoryDefinitionsId,
@@ -181,6 +191,24 @@ namespace BigRedProf.Data.Storage.Chronicles
 		#endregion
 
 		#region private methods
+		private void RequireSchema(
+			TextTrail storyId,
+			Guid schemaId
+		)
+		{
+			Guid? pending;
+			bool isPending;
+			lock(_gate)
+			{
+				isPending = _pendingSchemas.TryGetValue(storyId, out pending);
+			}
+
+			if(!isPending)
+				_chronicle.RequireSchema(storyId, schemaId);
+			else if(pending.HasValue && pending.Value != schemaId)
+				throw new ChronicleSchemaMismatchException(storyId, pending.Value, schemaId);
+		}
+
 		private void BeginSubmit()
 		{
 			lock(_gate)

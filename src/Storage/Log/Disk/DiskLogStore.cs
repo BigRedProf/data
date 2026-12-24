@@ -14,6 +14,7 @@ namespace BigRedProf.Data.Storage.Log
 	{
 		#region fields
 		private readonly object _gate;
+		private readonly object _writeGate;
 		private readonly string _logDirectory;
 		private readonly LogDefinition _definition;
 		private readonly Guid _incarnationId;
@@ -27,6 +28,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// </summary>
 		internal Action? AfterReadLengthSnapshot;
 		private long _committedBitLength;
+		private Code _tail;
 		private Guid _activeSessionId;
 		private int _nextSessionNumber;
 		private bool _destroyed;
@@ -42,6 +44,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="incarnationId">The replica incarnation.</param>
 		/// <param name="writerToken">The recovered writer token. Must not be null.</param>
 		/// <param name="committedBitLength">The recovered committed length.</param>
+		/// <param name="tail">The recovered bits of the unfinished block. Must not be null.</param>
 		/// <param name="faultHook">The fault hook. Must not be null.</param>
 		public DiskLogStore(
 			string logDirectory,
@@ -49,6 +52,7 @@ namespace BigRedProf.Data.Storage.Log
 			Guid incarnationId,
 			Code writerToken,
 			long committedBitLength,
+			Code tail,
 			ILogFaultHook faultHook
 		)
 		{
@@ -60,7 +64,10 @@ namespace BigRedProf.Data.Storage.Log
 				throw new ArgumentNullException(nameof(writerToken));
 			if(faultHook == null)
 				throw new ArgumentNullException(nameof(faultHook));
+			if(tail == null)
+				throw new ArgumentNullException(nameof(tail));
 			_gate = new object();
+			_writeGate = new object();
 			_logDirectory = logDirectory;
 			_definition = definition;
 			_incarnationId = incarnationId;
@@ -68,6 +75,7 @@ namespace BigRedProf.Data.Storage.Log
 			_waiters = new List<Waiter>();
 			_writerToken = writerToken;
 			_committedBitLength = committedBitLength;
+			_tail = tail;
 			_activeSessionId = Guid.Empty;
 			_nextSessionNumber = 1;
 			_destroyed = DiskLogLayout.FileExists(DiskLogLayout.GetDestroyedPath(logDirectory));
@@ -147,10 +155,12 @@ namespace BigRedProf.Data.Storage.Log
 		)
 		{
 			long committedBitLength;
+			Code tail;
 			lock(_gate)
 			{
 				ThrowIfUnavailable();
 				committedBitLength = _committedBitLength;
+				tail = _tail;
 			}
 
 			Action? pause = AfterReadLengthSnapshot;
@@ -159,13 +169,7 @@ namespace BigRedProf.Data.Storage.Log
 
 			try
 			{
-				Code bits = DiskLogBitStorage.ReadExactly(
-					_logDirectory,
-					_definition.SegmentCapacityBits,
-					committedBitLength,
-					bitOffset,
-					bitCount
-				);
+				Code bits = ReadCommitted(committedBitLength, tail, bitOffset, bitCount);
 				ThrowIfUnavailableAfterUnlockedRead();
 				return bits;
 			}
@@ -222,7 +226,7 @@ namespace BigRedProf.Data.Storage.Log
 
 		/// <summary>
 		/// Appends content after checking session, token and exact start offset.
-		/// Staging writes happen outside the store lock. Publication rechecks fencing.
+		/// Finished blocks are written past the committed end, then the manifest commits them.
 		/// </summary>
 		/// <param name="sessionId">The writer session.</param>
 		/// <param name="expectedWriterToken">The token that must still be granted.</param>
@@ -255,78 +259,47 @@ namespace BigRedProf.Data.Storage.Log
 				);
 			}
 
-			long admittedOffset;
-			long previousLength;
-			lock(_gate)
+			// One append at a time. Blocks are written without the state gate, so only the small
+			// manifest commit can hold up readers. A revoked writer keeps this gate until its last
+			// write lands, which stops it from writing over its successor.
+			lock(_writeGate)
 			{
-				ThrowIfSessionInvalid(sessionId);
-				ThrowIfUnavailable();
-
-				if(_writerToken != expectedWriterToken)
-					throw new LogTokenMismatchException();
-
-				admittedOffset = expectedBitOffset ?? _committedBitLength;
-				if(admittedOffset != _committedBitLength)
+				long previousLength;
+				Code previousTail;
+				lock(_gate)
 				{
-					throw new LogOffsetMismatchException(
-						admittedOffset,
-						_committedBitLength
-					);
+					ThrowIfAppendRejected(sessionId, expectedWriterToken, expectedBitOffset);
+					previousLength = _committedBitLength;
+					previousTail = _tail;
 				}
 
-				previousLength = _committedBitLength;
-			}
-
-			long endOffset = LogSegmentMath.AddBitCount(previousLength, content.Length);
-			string stagingDirectory = DiskLogLayout.GetStagingDirectory(_logDirectory);
-			string stagingToken = CreateStagingToken();
-			List<StagedSegment> stagedSegments = new List<StagedSegment>();
-
-			try
-			{
+				long endOffset = LogSegmentMath.AddBitCount(previousLength, content.Length);
+				Code newTail;
 				try
 				{
-					StageAppend(
-						stagingDirectory,
-						stagingToken,
-						previousLength,
-						endOffset,
-						content,
-						stagedSegments
-					);
+					newTail = WriteFinishedBlocks(previousLength, previousTail, endOffset, content);
 				}
-				catch(Exception)
+				catch(Exception exception)
 				{
 					ThrowIfUnavailableAfterUnlockedRead();
-					throw;
+					if(exception is LogException)
+						throw;
+
+					throw DiskLogLayout.WrapStorageAccess(
+						"The disk log could not write a finished block.",
+						exception
+					);
 				}
 
 				lock(_gate)
 				{
-					ThrowIfSessionInvalid(sessionId);
-					ThrowIfUnavailable();
-
-					if(_writerToken != expectedWriterToken)
-						throw new LogTokenMismatchException();
-
-					if(_committedBitLength != previousLength)
-					{
-						throw new LogOffsetMismatchException(
-							admittedOffset,
-							_committedBitLength
-						);
-					}
-
-					PublishStagedSegments(stagedSegments);
-					PublishManifest(endOffset, _writerToken);
+					ThrowIfAppendRejected(sessionId, expectedWriterToken, previousLength);
+					PublishManifest(endOffset, _writerToken, newTail);
 					_committedBitLength = endOffset;
+					_tail = newTail;
 					WakeWaiters();
 					return endOffset;
 				}
-			}
-			finally
-			{
-				CleanupStaging(stagedSegments);
 			}
 		}
 
@@ -372,7 +345,7 @@ namespace BigRedProf.Data.Storage.Log
 				if(_writerToken != expectedWriterToken)
 					throw new LogTokenMismatchException();
 
-				PublishManifest(_committedBitLength, newWriterToken);
+				PublishManifest(_committedBitLength, newWriterToken, _tail);
 				_writerToken = newWriterToken;
 				_activeSessionId = Guid.Empty;
 			}
@@ -675,12 +648,14 @@ namespace BigRedProf.Data.Storage.Log
 			Guid manifestIncarnation;
 			long committedBitLength;
 			Code writerToken;
+			Code tail;
 			try
 			{
 				writerToken = DiskLogCodec.DecodeManifest(
 					DiskLogLayout.ReadAllBytes(manifestPath),
 					out manifestIncarnation,
-					out committedBitLength
+					out committedBitLength,
+					out tail
 				);
 			}
 			catch(LogException)
@@ -718,9 +693,20 @@ namespace BigRedProf.Data.Storage.Log
 
 			EnsureLayoutDirectories(logDirectory);
 			CleanupStagingDirectory(logDirectory);
+			long finishedLength = GetFinishedLength(
+				committedBitLength,
+				definition.SegmentCapacityBits
+			);
+			if(tail.Length != committedBitLength - finishedLength)
+			{
+				throw new LogCorruptStorageException(
+					"The stored unfinished block does not reach the committed length."
+				);
+			}
+
 			DiskLogBitStorage.RequireCommittedCoverage(
 				logDirectory,
-				committedBitLength,
+				finishedLength,
 				definition.SegmentCapacityBits
 			);
 
@@ -730,6 +716,7 @@ namespace BigRedProf.Data.Storage.Log
 				definitionIncarnation,
 				writerToken,
 				committedBitLength,
+				tail,
 				faultHook
 			);
 		}
@@ -776,7 +763,7 @@ namespace BigRedProf.Data.Storage.Log
 			);
 			DiskLogLayout.WriteAllBytesFlushed(
 				DiskLogLayout.GetManifestPath(logDirectory),
-				DiskLogCodec.EncodeManifest(incarnationId, 0, initialToken)
+				DiskLogCodec.EncodeManifest(incarnationId, 0, initialToken, new Code(0))
 			);
 
 			return new DiskLogStore(
@@ -785,6 +772,7 @@ namespace BigRedProf.Data.Storage.Log
 				incarnationId,
 				initialToken,
 				0,
+				new Code(0),
 				faultHook
 			);
 		}
@@ -855,73 +843,117 @@ namespace BigRedProf.Data.Storage.Log
 				throw new LogStaleSessionException();
 		}
 
-		private void StageAppend(
-			string stagingDirectory,
-			string stagingToken,
-			long previousLength,
-			long endOffset,
-			Code content,
-			List<StagedSegment> stagedSegments
+		private void ThrowIfAppendRejected(
+			Guid sessionId,
+			Code expectedWriterToken,
+			long? expectedBitOffset
 		)
 		{
-			long firstSegment = previousLength == 0
-				? 0
-				: LogSegmentMath.GetSegmentNumber(
-					previousLength - 1,
-					_definition.SegmentCapacityBits
-				);
-			if(previousLength > 0
-				&& previousLength % _definition.SegmentCapacityBits == 0)
-			{
-				firstSegment = LogSegmentMath.GetSegmentNumber(
-					previousLength,
-					_definition.SegmentCapacityBits
-				);
-			}
+			ThrowIfSessionInvalid(sessionId);
+			ThrowIfUnavailable();
 
-			long lastSegment = LogSegmentMath.GetSegmentNumber(
-				endOffset - 1,
-				_definition.SegmentCapacityBits
-			);
+			if(_writerToken != expectedWriterToken)
+				throw new LogTokenMismatchException();
 
-			for(long segmentNumber = firstSegment; segmentNumber <= lastSegment; ++segmentNumber)
+			if(expectedBitOffset.HasValue && expectedBitOffset.Value != _committedBitLength)
 			{
-				string stagingPath = Path.Combine(
-					stagingDirectory,
-					"segment-" + DiskLogLayout.FormatSegmentName(segmentNumber) + "-" + stagingToken
-				);
-				DiskLogBitStorage.WriteStagingSegment(
-					_logDirectory,
-					stagingPath,
-					segmentNumber,
-					_definition.SegmentCapacityBits,
-					previousLength,
-					endOffset,
-					previousLength,
-					content
-				);
-				stagedSegments.Add(
-					new StagedSegment(
-						segmentNumber,
-						stagingPath,
-						DiskLogLayout.GetSegmentPath(_logDirectory, segmentNumber)
-					)
+				throw new LogOffsetMismatchException(
+					expectedBitOffset.Value,
+					_committedBitLength
 				);
 			}
 		}
 
-		private void PublishStagedSegments(List<StagedSegment> stagedSegments)
+		private Code ReadCommitted(
+			long committedBitLength,
+			Code tail,
+			long bitOffset,
+			int bitCount
+		)
 		{
-			for(int i = 0; i < stagedSegments.Count; ++i)
+			long finishedLength = committedBitLength - tail.Length;
+			long endOffset = bitOffset + bitCount;
+			if(bitCount <= 0 || bitOffset < 0 || endOffset > committedBitLength || endOffset <= finishedLength)
 			{
-				StagedSegment staged = stagedSegments[i];
-				DiskLogLayout.PublishFile(staged.StagingPath, staged.DestinationPath);
+				return DiskLogBitStorage.ReadExactly(
+					_logDirectory,
+					_definition.SegmentCapacityBits,
+					committedBitLength,
+					bitOffset,
+					bitCount
+				);
 			}
+
+			byte[] result = new byte[(int)DiskLogLayout.GetPackedByteCount(bitCount)];
+			int finishedBits = (int)Math.Max(0, finishedLength - bitOffset);
+			if(finishedBits > 0)
+			{
+				Code finished = DiskLogBitStorage.ReadExactly(
+					_logDirectory,
+					_definition.SegmentCapacityBits,
+					finishedLength,
+					bitOffset,
+					finishedBits
+				);
+				BitCopy.Copy(finished.AsSpan(), 0, result, 0, finishedBits);
+			}
+
+			long tailStart = bitOffset + finishedBits - finishedLength;
+			BitCopy.Copy(tail.AsSpan(), tailStart, result, finishedBits, bitCount - finishedBits);
+			return new Code(result, bitCount);
+		}
+
+		private Code WriteFinishedBlocks(
+			long previousLength,
+			Code previousTail,
+			long endOffset,
+			Code content
+		)
+		{
+			long start = previousLength - previousTail.Length;
+			long pendingBits = (long)previousTail.Length + content.Length;
+			byte[] pending = new byte[(int)DiskLogLayout.GetPackedByteCount(pendingBits)];
+			BitCopy.Copy(previousTail.AsSpan(), 0, pending, 0, previousTail.Length);
+			BitCopy.Copy(content.AsSpan(), 0, pending, previousTail.Length, content.Length);
+
+			long capacity = _definition.SegmentCapacityBits;
+			long finishedLength = GetFinishedLength(endOffset, capacity);
+			long current = start;
+			while(current < finishedLength)
+			{
+				long segmentNumber = LogSegmentMath.GetSegmentNumber(current, capacity);
+				long positionInSegment = current % capacity;
+				long bitCount = Math.Min(finishedLength - current, capacity - positionInSegment);
+				DiskLogBitStorage.WriteBlocks(
+					_logDirectory,
+					segmentNumber,
+					positionInSegment,
+					pending,
+					current - start,
+					bitCount
+				);
+				current += bitCount;
+			}
+
+			int tailBits = (int)(endOffset - current);
+			byte[] tail = new byte[(int)DiskLogLayout.GetPackedByteCount(tailBits)];
+			BitCopy.Copy(pending, current - start, tail, 0, tailBits);
+			return new Code(tail, tailBits);
+		}
+
+		/// <summary>
+		/// The committed bits that lie in finished blocks. A block finishes when it is full or
+		/// when its segment is.
+		/// </summary>
+		private static long GetFinishedLength(long bitLength, long segmentCapacityBits)
+		{
+			return bitLength - ((bitLength % segmentCapacityBits) % DiskLogLayout.BlockBits);
 		}
 
 		private void PublishManifest(
 			long committedBitLength,
-			Code writerToken
+			Code writerToken,
+			Code tail
 		)
 		{
 			string stagingPath = Path.Combine(
@@ -935,7 +967,8 @@ namespace BigRedProf.Data.Storage.Log
 					DiskLogCodec.EncodeManifest(
 						_incarnationId,
 						committedBitLength,
-						writerToken
+						writerToken,
+						tail
 					)
 				);
 				DiskLogLayout.PublishFile(
@@ -947,12 +980,6 @@ namespace BigRedProf.Data.Storage.Log
 			{
 				TryDeleteFile(stagingPath);
 			}
-		}
-
-		private static void CleanupStaging(List<StagedSegment> stagedSegments)
-		{
-			for(int i = 0; i < stagedSegments.Count; ++i)
-				TryDeleteFile(stagedSegments[i].StagingPath);
 		}
 
 		private static void CleanupStagingDirectory(string logDirectory)
@@ -1072,28 +1099,6 @@ namespace BigRedProf.Data.Storage.Log
 			#region fields
 			public readonly Guid SessionId;
 			public readonly long InitialBitOffset;
-			#endregion
-		}
-
-		private sealed class StagedSegment
-		{
-			#region constructors
-			public StagedSegment(
-				long segmentNumber,
-				string stagingPath,
-				string destinationPath
-			)
-			{
-				SegmentNumber = segmentNumber;
-				StagingPath = stagingPath;
-				DestinationPath = destinationPath;
-			}
-			#endregion
-
-			#region fields
-			public readonly long SegmentNumber;
-			public readonly string StagingPath;
-			public readonly string DestinationPath;
 			#endregion
 		}
 

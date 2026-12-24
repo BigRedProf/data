@@ -185,11 +185,13 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 			ChronicleStoryDefinition mediaDefinition = new ChronicleStoryDefinition(
 				ChronicleConstants.MediaResourceHistoryId,
-				mediaResourceHistoryToken
+				mediaResourceHistoryToken,
+				new AttributeFriendlyGuid(ChronicleConstants.MediaResourceRecordSchemaId)
 			);
 			genesisTokens.DefineToken(
 				mediaResourceHistoryToken,
-				ChronicleConstants.MediaResourceHistoryId
+				ChronicleConstants.MediaResourceHistoryId,
+				mediaDefinition.SchemaId
 			);
 			genesisEntries.Add(
 				CreateDefinitionEntry(definitionPackRat, mediaDefinition)
@@ -208,7 +210,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 						);
 					}
 
-					genesisTokens.DefineToken(definition.Token, definition.StoryId);
+					genesisTokens.DefineToken(definition.Token, definition.StoryId, definition.SchemaId);
 					genesisEntries.Add(
 						CreateDefinitionEntry(definitionPackRat, definition)
 					);
@@ -323,6 +325,22 @@ namespace BigRedProf.Data.Storage.Chronicles
 			).ConfigureAwait(false);
 			try
 			{
+				// The previous writer may have committed after the replay above. Only once this
+				// session holds the grant is the tail settled, so catch up again before writing.
+				long committedBitLength = await log.GetCommittedBitLengthAsync(
+					cancellationToken
+				).ConfigureAwait(false);
+				if(committedBitLength != chronicle._committedBitOffset)
+				{
+					await chronicle.CatchUpCommittedAsync(cancellationToken).ConfigureAwait(false);
+					if(committedBitLength != chronicle._committedBitOffset)
+					{
+						throw new ChronicleHistoryException(
+							"This copy ends inside a transaction. Finish copying it before writing."
+						);
+					}
+				}
+
 				IScribe<ChronicleTransaction> scribe =
 					chronicle._story.GetScribe<ChronicleTransaction>(
 						writer,
@@ -514,8 +532,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		{
 			if(storyId == null)
 				throw new ArgumentNullException(nameof(storyId));
-			if(_disposed)
-				throw new ObjectDisposedException(nameof(Chronicle));
+			RequireSchema(storyId, schemaId);
 
 			PackRat<T> packRat = _piedPiper.GetPackRat<T>(schemaId);
 			if(packRat == null)
@@ -534,9 +551,27 @@ namespace BigRedProf.Data.Storage.Chronicles
 				this,
 				storyId,
 				packRat,
+				schemaId,
 				transactionReader
 			);
 			return storyteller;
+		}
+
+		/// <summary>
+		/// Throws when <paramref name="schemaId"/> disagrees with the Story's recorded schema.
+		/// </summary>
+		/// <param name="storyId">The Story identifier. Must not be null.</param>
+		/// <param name="schemaId">The caller's schema identifier.</param>
+		internal void RequireSchema(
+			TextTrail storyId,
+			Guid schemaId
+		)
+		{
+			lock(_gate)
+			{
+				ThrowIfDisposedUnlocked();
+				_tokens.RequireSchema(storyId, schemaId);
+			}
 		}
 
 		internal ChronicleTokenTable CloneTokens()
@@ -620,6 +655,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 			if(draft == null)
 				throw new ArgumentNullException(nameof(draft));
 
+			// Reading a whole video back takes time. Do it before taking a turn, so that one
+			// recording never holds up unrelated publications.
+			VaultStore? verifiedVault;
+			HashSet<Multihash> verifiedContent = VerifyRecordedContent(draft, out verifiedVault);
+
 			await _publishGate.WaitAsync(cancellationToken).ConfigureAwait(false);
 			try
 			{
@@ -657,7 +697,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 					workingTokens,
 					workingMedia,
 					mediaVault,
-					pendingWork
+					pendingWork,
+					object.ReferenceEquals(mediaVault, verifiedVault)
+						? verifiedContent
+						: new HashSet<Multihash>()
 				);
 
 				long endOffset;
@@ -808,7 +851,8 @@ namespace BigRedProf.Data.Storage.Chronicles
 			ChronicleTokenTable workingTokens,
 			MediaClaimLedger workingMedia,
 			VaultStore? mediaVault,
-			MediaPendingWork? pendingWork
+			MediaPendingWork? pendingWork,
+			HashSet<Multihash> verifiedContent
 		)
 		{
 			IReadOnlyList<ChronicleDraftEntry> draftEntries = draft.FreezeAndGetEntries();
@@ -837,7 +881,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 						definitionPackRat,
 						draftEntry.Scribble
 					);
-					workingTokens.DefineToken(definition.Token, definition.StoryId);
+					workingTokens.DefineToken(
+						definition.Token,
+						definition.StoryId,
+						definition.SchemaId
+					);
 				}
 
 				if(draftEntry.StoryId.Equals(ChronicleConstants.MediaResourceHistoryId))
@@ -846,7 +894,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 						mediaPackRat,
 						draftEntry.Scribble
 					);
-					ValidateRecordPublication(record, mediaVault, pendingWork);
+					ValidateRecordPublication(record, mediaVault, pendingWork, verifiedContent);
 					workingMedia.Apply(record);
 				}
 
@@ -861,10 +909,53 @@ namespace BigRedProf.Data.Storage.Chronicles
 			return new ChronicleTransaction(entries);
 		}
 
+		private HashSet<Multihash> VerifyRecordedContent(
+			ChronicleDraft draft,
+			out VaultStore? vault
+		)
+		{
+			HashSet<Multihash> verified = new HashSet<Multihash>();
+			lock(_gate)
+			{
+				ThrowIfDisposedUnlocked();
+				vault = _mediaVault;
+			}
+
+			if(vault == null)
+				return verified;
+
+			IReadOnlyList<ChronicleDraftEntry> entries = draft.FreezeAndGetEntries();
+			PackRat<MediaResourceRecord> mediaPackRat = _piedPiper.GetPackRat<MediaResourceRecord>(
+				ChronicleConstants.MediaResourceRecordSchemaId
+			);
+			for(int i = 0; i < entries.Count; ++i)
+			{
+				if(!entries[i].StoryId.Equals(ChronicleConstants.MediaResourceHistoryId))
+					continue;
+
+				MediaResourceRecord record = ChronicleBitCodec.UnpackModel(
+					mediaPackRat,
+					entries[i].Scribble
+				);
+				if(
+					record.Kind == MediaLifecycleKind.Record
+					&& record.ContentId != null
+					&& vault.Exists(record.ContentId)
+					&& vault.Verify(record.ContentId)
+				)
+				{
+					verified.Add(record.ContentId);
+				}
+			}
+
+			return verified;
+		}
+
 		private static void ValidateRecordPublication(
 			MediaResourceRecord record,
 			VaultStore? mediaVault,
-			MediaPendingWork? pendingWork
+			MediaPendingWork? pendingWork,
+			HashSet<Multihash> verifiedContent
 		)
 		{
 			if(record.Kind != MediaLifecycleKind.Record)
@@ -896,7 +987,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 				);
 			}
 
-			if(!mediaVault.Exists(record.ContentId) || !mediaVault.Verify(record.ContentId))
+			if(!mediaVault.Exists(record.ContentId) || !verifiedContent.Contains(record.ContentId))
 			{
 				throw new ChronicleMediaException(
 					"Record requires the verified Code to be present in the Vault."

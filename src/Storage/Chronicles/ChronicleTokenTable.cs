@@ -13,6 +13,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		#region fields
 		private readonly Dictionary<TextTrail, Code> _trailToToken;
 		private readonly Dictionary<ChronicleTokenKey, TextTrail> _tokenToTrail;
+		private readonly Dictionary<TextTrail, Guid> _trailToSchema;
 		#endregion
 
 		#region constructors
@@ -23,19 +24,23 @@ namespace BigRedProf.Data.Storage.Chronicles
 		{
 			_trailToToken = new Dictionary<TextTrail, Code>();
 			_tokenToTrail = new Dictionary<ChronicleTokenKey, TextTrail>();
+			_trailToSchema = new Dictionary<TextTrail, Guid>();
 			DefineToken(
 				ChronicleConstants.StoryDefinitionsToken,
-				ChronicleConstants.StoryDefinitionsId
+				ChronicleConstants.StoryDefinitionsId,
+				new AttributeFriendlyGuid(ChronicleConstants.StoryDefinitionSchemaId)
 			);
 		}
 
 		private ChronicleTokenTable(
 			Dictionary<TextTrail, Code> trailToToken,
-			Dictionary<ChronicleTokenKey, TextTrail> tokenToTrail
+			Dictionary<ChronicleTokenKey, TextTrail> tokenToTrail,
+			Dictionary<TextTrail, Guid> trailToSchema
 		)
 		{
 			_trailToToken = trailToToken;
 			_tokenToTrail = tokenToTrail;
+			_trailToSchema = trailToSchema;
 		}
 		#endregion
 
@@ -61,7 +66,8 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// <param name="storyId">The Story identifier. Must not be null.</param>
 		public void DefineToken(
 			Code token,
-			TextTrail storyId
+			TextTrail storyId,
+			Guid? schemaId = null
 		)
 		{
 			if(token == null)
@@ -95,6 +101,8 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 			_trailToToken.Add(storyId, token);
 			_tokenToTrail.Add(key, storyId);
+			if(schemaId.HasValue)
+				_trailToSchema.Add(storyId, schemaId.Value);
 		}
 
 		/// <summary>
@@ -195,7 +203,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 			foreach(KeyValuePair<ChronicleTokenKey, TextTrail> pair in _tokenToTrail)
 				tokenToTrail.Add(pair.Key, pair.Value);
 
-			return new ChronicleTokenTable(trailToToken, tokenToTrail);
+			return new ChronicleTokenTable(
+				trailToToken,
+				tokenToTrail,
+				new Dictionary<TextTrail, Guid>(_trailToSchema)
+			);
 		}
 
 		/// <summary>
@@ -206,6 +218,32 @@ namespace BigRedProf.Data.Storage.Chronicles
 		{
 			Code token;
 			return TryGetToken(ChronicleConstants.MediaResourceHistoryId, out token);
+		}
+
+		/// <summary>
+		/// Returns the agreed schema of a Story, or null when the history never recorded one.
+		/// </summary>
+		/// <param name="storyId">The Story identifier. Must not be null.</param>
+		/// <returns>The schema identifier, or null.</returns>
+		public Guid? FindSchemaId(TextTrail storyId)
+		{
+			if(storyId == null)
+				throw new ArgumentNullException(nameof(storyId));
+
+			Guid schemaId;
+			return _trailToSchema.TryGetValue(storyId, out schemaId) ? schemaId : (Guid?)null;
+		}
+
+		/// <summary>
+		/// Throws when a caller brings a different agreement from the one the Story recorded.
+		/// </summary>
+		/// <param name="storyId">The Story identifier. Must not be null.</param>
+		/// <param name="schemaId">The caller's schema identifier.</param>
+		public void RequireSchema(TextTrail storyId, Guid schemaId)
+		{
+			Guid? agreed = FindSchemaId(storyId);
+			if(agreed.HasValue && agreed.Value != schemaId)
+				throw new ChronicleSchemaMismatchException(storyId, agreed.Value, schemaId);
 		}
 		#endregion
 	}

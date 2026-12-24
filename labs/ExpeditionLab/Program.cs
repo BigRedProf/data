@@ -28,7 +28,7 @@ namespace BigRedProf.Data.ExpeditionLab
 		private static readonly Code RoomToken = new Code("00000011");
 		private static readonly Code QuietToken = new Code("00000100");
 		private static readonly Random Random = new Random(42);
-		private static int _readMaximum = 800;
+		private static int _readMaximum = 12800;
 		#endregion
 
 		#region functions
@@ -305,7 +305,7 @@ namespace BigRedProf.Data.ExpeditionLab
 				ChronicleConstants.DefaultMediaResourceHistoryToken,
 				new ChronicleStoryDefinition[]
 				{
-					new ChronicleStoryDefinition(RoomId, RoomToken),
+					new ChronicleStoryDefinition(RoomId, RoomToken, new AttributeFriendlyGuid(CoreSchema.Code)),
 					new ChronicleStoryDefinition(QuietId, QuietToken)
 				}
 			);

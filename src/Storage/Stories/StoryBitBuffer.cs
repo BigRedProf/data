@@ -1,4 +1,5 @@
 using BigRedProf.Data.Core;
+using BigRedProf.Data.Storage.Log;
 using System;
 
 namespace BigRedProf.Data.Storage.Stories
@@ -89,8 +90,7 @@ namespace BigRedProf.Data.Storage.Stories
 			}
 
 			EnsureCapacity(checked(_headBit + newLength));
-			for(int i = 0; i < content.Length; ++i)
-				SetBit(_headBit + _length + i, content[i]);
+			BitCopy.Copy(content.AsSpan(), 0, _bytes, _headBit + _length, content.Length);
 
 			_length = newLength;
 		}
@@ -175,28 +175,10 @@ namespace BigRedProf.Data.Storage.Stories
 				return;
 
 			byte[] compacted = new byte[_bytes.Length];
-			for(int i = 0; i < _length; ++i)
-			{
-				Bit bit = GetBit(i);
-				if(bit == 1)
-					compacted[i / 8] |= (byte)(1 << (i % 8));
-			}
+			BitCopy.Copy(_bytes, _headBit, compacted, 0, _length);
 
 			_bytes = compacted;
 			_headBit = 0;
-		}
-
-		private void SetBit(
-			int absoluteOffset,
-			Bit bit
-		)
-		{
-			int byteIndex = absoluteOffset / 8;
-			int mask = 1 << (absoluteOffset % 8);
-			if(bit == 1)
-				_bytes[byteIndex] |= (byte)mask;
-			else
-				_bytes[byteIndex] &= (byte)~mask;
 		}
 		#endregion
 	}

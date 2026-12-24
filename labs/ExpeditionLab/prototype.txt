@@ -1,0 +1,38 @@
+memory n=   100 log=      20 KB this-publish=   16.76 ms total=    0.1 s
+memory n=   200 log=      40 KB this-publish=    0.17 ms total=    0.1 s
+memory n=   400 log=      81 KB this-publish=    0.16 ms total=    0.1 s
+memory n=   800 log=     161 KB this-publish=    0.17 ms total=    0.2 s
+memory n=  1600 log=     323 KB this-publish=    0.19 ms total=    0.3 s
+memory n=  3200 log=     645 KB this-publish=    0.17 ms total=    0.6 s
+memory n=  6400 log=    1291 KB this-publish=    0.09 ms total=    1.2 s
+memory n= 12800 log=    2581 KB this-publish=    0.08 ms total=    1.6 s
+memory n= 25600 log=    5163 KB this-publish=    0.08 ms total=    2.4 s
+disk n=   100 log=      20 KB this-publish=   27.98 ms total=    1.1 s
+disk n=   200 log=      40 KB this-publish=    9.29 ms total=    2.2 s
+disk n=   400 log=      81 KB this-publish=   10.91 ms total=    4.3 s
+disk n=   800 log=     161 KB this-publish=    9.93 ms total=    8.6 s
+booleans: 200 scribbles = 200 bits in 2.1 s on disk
+large: one   16 KB scribble, reopen=      20 ms
+large: one   32 KB scribble, reopen=      10 ms
+large: one   64 KB scribble, reopen=      19 ms
+large: one  128 KB scribble, reopen=      39 ms
+large: one  256 KB scribble, reopen=      71 ms
+handoff: attempt 1 published
+handoff: attempt 2 published
+handoff: attempt 3 published
+read n=  100 log=    20 KB open=    23.7 ms tell-one-story=     49.9 ms
+read n=  200 log=    40 KB open=    19.7 ms tell-one-story=     42.1 ms
+read n=  400 log=    81 KB open=    53.3 ms tell-one-story=     87.0 ms
+read n=  800 log=   161 KB open=    48.2 ms tell-one-story=     95.7 ms
+read n= 1600 log=   323 KB open=    84.9 ms tell-one-story=    197.3 ms
+read n= 3200 log=   645 KB open=   169.8 ms tell-one-story=    375.0 ms
+read n= 6400 log=  1291 KB open=   355.9 ms tell-one-story=    804.8 ms
+read n=12800 log=  2581 KB open=   719.2 ms tell-one-story=   1433.5 ms
+tail: 200-byte append onto a 0 MB open segment =     12.7 ms
+tail: 200-byte append onto a 1 MB open segment =     10.9 ms
+tail: 200-byte append onto a 2 MB open segment =     10.2 ms
+tail: 200-byte append onto a 4 MB open segment =     10.1 ms
+hostage: worst room event while a 1 MB video is recorded =     15.4 ms (20 published)
+hostage: worst room event while a 4 MB video is recorded =      0.4 ms (66 published)
+hostage: worst room event while a 8 MB video is recorded =      0.4 ms (125 published)
+rollback: 1088 single-bit manifest flips. detected=1088 opened-anyway=0 of-which-lost-acknowledged-bits=0

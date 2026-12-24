@@ -13,9 +13,19 @@ namespace BigRedProf.Data.Storage.Log
 	{
 		#region constants
 		/// <summary>
-		/// The only integrity version implemented by this profile.
+		/// Bookmarks hash the whole prefix. Every bookmark costs a read of all history before it.
 		/// </summary>
-		public const int CurrentVersion = 1;
+		public const int WholePrefixVersion = 1;
+
+		/// <summary>
+		/// Bookmarks come from a <see cref="HistoryTree"/> and cost one hash per level.
+		/// </summary>
+		public const int HistoryTreeVersion = 2;
+
+		/// <summary>
+		/// The version new Logs use.
+		/// </summary>
+		public const int CurrentVersion = HistoryTreeVersion;
 
 		private const byte BaselineTag = 0x00;
 		private const byte ContentTag = 0x01;

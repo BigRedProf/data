@@ -14,9 +14,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// </summary>
 		/// <param name="storyId">The Story identifier. Must not be null.</param>
 		/// <param name="token">The token. Must not be null or empty.</param>
+		/// <param name="schemaId">The agreed schema of the Story's scribbles, when recorded.</param>
 		public ChronicleStoryDefinition(
 			TextTrail storyId,
-			Code token
+			Code token,
+			Guid? schemaId = null
 		)
 		{
 			if(storyId == null)
@@ -33,6 +35,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 			StoryId = storyId;
 			Token = token;
+			SchemaId = schemaId;
 		}
 		#endregion
 
@@ -49,6 +52,14 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// The token assigned to <see cref="StoryId"/> in this Chronicle.
 		/// </summary>
 		public Code Token
+		{
+			get;
+		}
+
+		/// <summary>
+		/// The agreement that gives the Story's scribbles meaning, or null when it was not recorded.
+		/// </summary>
+		public Guid? SchemaId
 		{
 			get;
 		}

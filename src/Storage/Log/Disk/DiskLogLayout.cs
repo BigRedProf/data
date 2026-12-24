@@ -10,9 +10,9 @@ namespace BigRedProf.Data.Storage.Log
 	/// Layout under the provider root:
 	///
 	/// logs/&lt;log-id&gt;/definition          immutable definition and incarnation
-	/// logs/&lt;log-id&gt;/manifest            committed length and writer token
+	/// logs/&lt;log-id&gt;/manifest            committed length, writer token and unfinished block
 	/// logs/&lt;log-id&gt;/destroyed           durable destroyed marker
-	/// logs/&lt;log-id&gt;/segments/&lt;n&gt;      packed bits for one logical segment
+	/// logs/&lt;log-id&gt;/segments/&lt;n&gt;      finished blocks of one logical segment, never rewritten
 	/// logs/&lt;log-id&gt;/digests/&lt;n&gt;       sealed-segment digest evidence
 	/// logs/&lt;log-id&gt;/staging/            private append and metadata staging
 	/// .brp-disk-log.lock                 exclusive root lock; not a log artifact
@@ -32,7 +32,12 @@ namespace BigRedProf.Data.Storage.Log
 		internal const string StagingDirectoryName = "staging";
 		internal const string AccessProbeName = ".log-access-probe";
 		internal const string RootLockFileName = ".brp-disk-log.lock";
-		internal const int StreamChunkBits = 64 * 1024;
+		internal const int StreamChunkBits = 8 * 1024 * 1024;
+
+		/// <summary>
+		/// The unit written to a segment file. Bits of an unfinished block live in the manifest.
+		/// </summary>
+		internal const int BlockBits = 4 * 1024 * 8;
 		#endregion
 
 		#region functions

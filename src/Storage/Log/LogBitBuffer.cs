@@ -52,11 +52,8 @@ namespace BigRedProf.Data.Storage.Log
 			long newLength = LogSegmentMath.AddBitCount(_length, content.Length);
 			EnsureCapacity(newLength);
 
-			for(int i = 0; i < content.Length; ++i)
-			{
-				SetBit(_length, content[i]);
-				_length++;
-			}
+			BitCopy.Copy(content.AsSpan(), 0, _bytes, _length, content.Length);
+			_length = newLength;
 		}
 
 		/// <summary>
@@ -102,11 +99,9 @@ namespace BigRedProf.Data.Storage.Log
 			if(bitCount == 0)
 				return new Code(0);
 
-			CodeBuilder builder = new CodeBuilder(bitCount);
-			for(int i = 0; i < bitCount; ++i)
-				builder[i] = GetBit(bitOffset + i);
-
-			return builder.Build();
+			byte[] packed = new byte[(int)(((long)bitCount + 7) / 8)];
+			BitCopy.Copy(_bytes, bitOffset, packed, 0, bitCount);
+			return new Code(packed, bitCount);
 		}
 		#endregion
 
@@ -142,25 +137,6 @@ namespace BigRedProf.Data.Storage.Log
 			_bytes = grown;
 		}
 
-		private Bit GetBit(long bitOffset)
-		{
-			int byteIndex = (int)(bitOffset / 8);
-			int mask = 1 << (int)(bitOffset % 8);
-			return (_bytes[byteIndex] & mask) == 0 ? Bit.Zero : Bit.One;
-		}
-
-		private void SetBit(
-			long bitOffset,
-			Bit bit
-		)
-		{
-			int byteIndex = (int)(bitOffset / 8);
-			int mask = 1 << (int)(bitOffset % 8);
-			if(bit == Bit.One)
-				_bytes[byteIndex] |= (byte)mask;
-			else
-				_bytes[byteIndex] &= (byte)~mask;
-		}
 		#endregion
 	}
 }
