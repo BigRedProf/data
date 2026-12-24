@@ -201,7 +201,7 @@ namespace BigRedProf.Data.Storage.Vault
 			return Multihash.Parse(hex.ToString());
 		}
 
-		private static bool DigestsEqual(byte[] left, byte[] right)
+		internal static bool DigestsEqual(byte[] left, byte[] right)
 		{
 			if (left.Length != right.Length)
 				return false;

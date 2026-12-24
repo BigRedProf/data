@@ -146,6 +146,10 @@ namespace BigRedProf.Data.Storage.Vault
 			{
 				throw;
 			}
+			catch (ArgumentOutOfRangeException)
+			{
+				throw;
+			}
 			catch (Exception exception)
 			{
 				throw new VaultTransferException(

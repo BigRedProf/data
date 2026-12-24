@@ -69,29 +69,16 @@ namespace BigRedProf.Data.Storage.Vault
 		{
 			VaultVerifier.EnsureSupportedIdentity(id);
 
-			MemoryStream stream = new MemoryStream();
-			StreamBitWriter writer = new StreamBitWriter(stream, leaveOpen: true);
-			long bitLength;
+			VaultBoundedCodeBitStream destination = new VaultBoundedCodeBitStream();
 			try
 			{
-				_provider.Retrieve(id, writer);
-				bitLength = writer.Position;
+				_provider.Retrieve(id, destination);
+				return destination.ToCode();
 			}
 			finally
 			{
-				writer.Dispose();
+				destination.Dispose();
 			}
-
-			if (bitLength > Code.MaxLength)
-			{
-				throw new ArgumentOutOfRangeException(
-					nameof(id),
-					"The Code exceeds the in-memory Code.MaxLength. Use the streaming Retrieve overload."
-				);
-			}
-
-			byte[] packedBytes = stream.ToArray();
-			return VaultBitTransfer.ToCode(packedBytes, bitLength);
 		}
 
 		/// <summary>
@@ -149,21 +136,16 @@ namespace BigRedProf.Data.Storage.Vault
 		{
 			VaultVerifier.EnsureSupportedIdentity(id);
 
-			MemoryStream stream = new MemoryStream();
-			StreamBitWriter writer = new StreamBitWriter(stream, leaveOpen: true);
-			long bitLength;
+			VaultHashingBitStream destination = new VaultHashingBitStream(id.Algorithm);
 			try
 			{
-				_provider.Retrieve(id, writer);
-				bitLength = writer.Position;
+				_provider.Retrieve(id, destination);
+				return destination.Matches(id);
 			}
 			finally
 			{
-				writer.Dispose();
+				destination.Dispose();
 			}
-
-			byte[] packedBytes = stream.ToArray();
-			return VaultVerifier.Matches(id, packedBytes, bitLength);
 		}
 		#endregion
 	}
