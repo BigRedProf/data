@@ -133,6 +133,27 @@ namespace BigRedProf.Data.Expedition.Fixtures.Test
 		}
 
 		[Fact]
+		public async Task EarlyRelease_DoesNotSatisfyALaterPauseAtTheSameBoundary()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("persist", FaultBarrierMode.Pause);
+				barrier.Script("persist", FaultBarrierMode.Pause);
+				barrier.Release("persist");
+
+				await barrier.ReachAsync("persist");
+
+				Task secondVisit = barrier.ReachAsync("persist");
+				await barrier.WaitForArrivalAsync("persist");
+				Assert.False(secondVisit.IsCompleted);
+
+				barrier.Release("persist");
+				await secondVisit;
+				Assert.True(secondVisit.IsCompletedSuccessfully);
+			}
+		}
+
+		[Fact]
 		public async Task Script_AppliesNamedStepsInOrder()
 		{
 			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))

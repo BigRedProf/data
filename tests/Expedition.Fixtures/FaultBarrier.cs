@@ -186,6 +186,7 @@ namespace BigRedProf.Data.Expedition.Fixtures
 					if(state.Released)
 					{
 						state.Released = false;
+						state.Pause = CreateSource();
 						mode = FaultBarrierMode.Continue;
 					}
 					else
