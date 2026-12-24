@@ -22,14 +22,244 @@ namespace BigRedProf.Data.Storage.Vault
 		/// <returns>The number of packed bytes, including a partial final byte.</returns>
 		public static int GetPackedByteCount(long bitLength)
 		{
-			if (bitLength < 0)
-				throw new ArgumentOutOfRangeException(nameof(bitLength), "Bit length cannot be negative.");
-
-			long byteCount = checked((bitLength + 7) / 8);
+			long byteCount = GetPackedByteCount64(bitLength);
 			if (byteCount > int.MaxValue)
 				throw new ArgumentOutOfRangeException(nameof(bitLength), "Packed byte count exceeds the supported buffer size.");
 
 			return (int)byteCount;
+		}
+
+		/// <summary>
+		/// Packed byte count as a 64-bit value, for streaming paths that do not
+		/// materialize the whole Code in one buffer.
+		/// </summary>
+		/// <param name="bitLength">Logical length in bits.</param>
+		/// <returns>The number of packed bytes, including a partial final byte.</returns>
+		public static long GetPackedByteCount64(long bitLength)
+		{
+			if (bitLength < 0)
+				throw new ArgumentOutOfRangeException(nameof(bitLength), "Bit length cannot be negative.");
+
+			return checked((bitLength + 7) / 8);
+		}
+
+		/// <summary>
+		/// Consume exactly <paramref name="bitLength"/> bits from <paramref name="source"/>
+		/// and write canonical packed bytes to <paramref name="destination"/> using a
+		/// bounded buffer. The caller owns both streams.
+		/// </summary>
+		/// <param name="source">The bit source. Left open.</param>
+		/// <param name="bitLength">Exact bits to consume.</param>
+		/// <param name="destination">The packed-byte destination. Left open.</param>
+		/// <param name="onPackedBytes">Optional callback after each packed write, used for incremental hashing.</param>
+		public static void CopySourceToPackedStream(
+			BitStream source,
+			long bitLength,
+			Stream destination,
+			Action<byte[], int, int>? onPackedBytes
+		)
+		{
+			if (source == null)
+				throw new ArgumentNullException(nameof(source));
+			if (destination == null)
+				throw new ArgumentNullException(nameof(destination));
+			if (!source.CanRead)
+				throw new ArgumentException("The source stream does not support reading.", nameof(source));
+			if (!destination.CanWrite)
+				throw new ArgumentException("The destination stream does not support writing.", nameof(destination));
+			if (bitLength < 0)
+				throw new ArgumentOutOfRangeException(nameof(bitLength), "Bit length cannot be negative.");
+
+			byte[] buffer = new byte[ChunkBitCount / 8 + 2];
+			int bufferedByteCount = 0;
+			byte currentByte = 0;
+			int offsetIntoCurrentByte = 0;
+			long remaining = bitLength;
+
+			try
+			{
+				while (remaining > 0)
+				{
+					int chunkBitCount = remaining > ChunkBitCount ? ChunkBitCount : (int)remaining;
+					Code chunk = source.ReadBits(chunkBitCount);
+					if (chunk.Length != chunkBitCount)
+					{
+						throw new VaultTransferException(
+							"The source returned fewer bits than requested."
+						);
+					}
+
+					for (int i = 0; i < chunk.Length; ++i)
+					{
+						if (chunk[i] == 1)
+							currentByte |= (byte)(1 << offsetIntoCurrentByte);
+
+						++offsetIntoCurrentByte;
+						if (offsetIntoCurrentByte == 8)
+						{
+							buffer[bufferedByteCount] = currentByte;
+							++bufferedByteCount;
+							currentByte = 0;
+							offsetIntoCurrentByte = 0;
+
+							if (bufferedByteCount == buffer.Length)
+							{
+								FlushPackedBuffer(destination, buffer, bufferedByteCount, onPackedBytes);
+								bufferedByteCount = 0;
+							}
+						}
+					}
+
+					remaining -= chunkBitCount;
+				}
+
+				if (offsetIntoCurrentByte != 0)
+				{
+					buffer[bufferedByteCount] = currentByte;
+					++bufferedByteCount;
+				}
+
+				if (bufferedByteCount > 0)
+					FlushPackedBuffer(destination, buffer, bufferedByteCount, onPackedBytes);
+			}
+			catch (EndOfStreamException exception)
+			{
+				throw new VaultTransferException(
+					"The source ended before the declared bit length.",
+					exception
+				);
+			}
+			catch (VaultException)
+			{
+				throw;
+			}
+			catch (Exception exception)
+			{
+				throw new VaultTransferException(
+					"The source transfer failed before the declared bit length.",
+					exception
+				);
+			}
+		}
+
+		/// <summary>
+		/// Read exactly the packed bytes for <paramref name="bitLength"/> from
+		/// <paramref name="source"/> and write those bits to <paramref name="destination"/>
+		/// using a bounded buffer. Extra trailing packed bytes are treated as corruption.
+		/// </summary>
+		/// <param name="source">The packed-byte source. Left open.</param>
+		/// <param name="bitLength">Exact logical length in bits.</param>
+		/// <param name="destination">The bit destination. Left open.</param>
+		/// <param name="onChunkWritten">Optional callback after each chunk, used by the fault seam.</param>
+		public static void CopyPackedStreamToDestination(
+			Stream source,
+			long bitLength,
+			BitStream destination,
+			Action? onChunkWritten
+		)
+		{
+			if (source == null)
+				throw new ArgumentNullException(nameof(source));
+			if (destination == null)
+				throw new ArgumentNullException(nameof(destination));
+			if (!source.CanRead)
+				throw new ArgumentException("The source stream does not support reading.", nameof(source));
+			if (!destination.CanWrite)
+				throw new ArgumentException("The destination stream does not support writing.", nameof(destination));
+			if (bitLength < 0)
+				throw new ArgumentOutOfRangeException(nameof(bitLength), "Bit length cannot be negative.");
+
+			long remainingBits = bitLength;
+			byte[] buffer = new byte[ChunkBitCount / 8];
+
+			while (remainingBits > 0)
+			{
+				int chunkBitCount = remainingBits > ChunkBitCount ? ChunkBitCount : (int)remainingBits;
+				int chunkByteCount = (chunkBitCount + 7) / 8;
+				int readByteCount;
+				try
+				{
+					readByteCount = ReadFull(source, buffer, chunkByteCount);
+				}
+				catch (IOException)
+				{
+					throw;
+				}
+
+				if (readByteCount != chunkByteCount)
+				{
+					throw new VaultIntegrityException(
+						"Stored packed bytes ended before the declared bit length."
+					);
+				}
+
+				if (remainingBits == chunkBitCount)
+				{
+					int usedBitsInLastByte = (int)(chunkBitCount % 8);
+					if (usedBitsInLastByte != 0)
+						buffer[chunkByteCount - 1] &= (byte)((1 << usedBitsInLastByte) - 1);
+				}
+
+				try
+				{
+					Code chunk = ExtractCode(buffer, 0, chunkBitCount);
+					destination.WriteBits(chunk);
+				}
+				catch (VaultException)
+				{
+					throw;
+				}
+				catch (ArgumentOutOfRangeException)
+				{
+					throw;
+				}
+				catch (Exception exception)
+				{
+					throw new VaultTransferException(
+						"The destination transfer failed before the complete Code was written.",
+						exception
+					);
+				}
+
+				remainingBits -= chunkBitCount;
+
+				if (onChunkWritten != null)
+					onChunkWritten();
+			}
+
+			try
+			{
+				if (source.ReadByte() != -1)
+				{
+					throw new VaultIntegrityException(
+						"Stored packed bytes are longer than the declared bit length."
+					);
+				}
+			}
+			catch (VaultException)
+			{
+				throw;
+			}
+			catch (IOException)
+			{
+				throw;
+			}
+
+			try
+			{
+				destination.Flush();
+			}
+			catch (VaultException)
+			{
+				throw;
+			}
+			catch (Exception exception)
+			{
+				throw new VaultTransferException(
+					"The destination transfer failed before the complete Code was written.",
+					exception
+				);
+			}
 		}
 
 		/// <summary>
@@ -207,6 +437,32 @@ namespace BigRedProf.Data.Storage.Vault
 			byte[] packedBytes = code.ToByteArray();
 			ZeroUnusedBits(packedBytes, code.Length);
 			return packedBytes;
+		}
+
+		private static void FlushPackedBuffer(
+			Stream destination,
+			byte[] buffer,
+			int count,
+			Action<byte[], int, int>? onPackedBytes
+		)
+		{
+			destination.Write(buffer, 0, count);
+			if (onPackedBytes != null)
+				onPackedBytes(buffer, 0, count);
+		}
+
+		private static int ReadFull(Stream source, byte[] buffer, int count)
+		{
+			int total = 0;
+			while (total < count)
+			{
+				int read = source.Read(buffer, total, count - total);
+				if (read == 0)
+					return total;
+				total += read;
+			}
+
+			return total;
 		}
 
 		private static void AppendCode(byte[] packedBytes, long bitOffset, Code chunk)

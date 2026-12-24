@@ -16,6 +16,7 @@ namespace BigRedProf.Data.Storage.Vault
 		RemoveBefore = 8,
 		RemoveAfter = 9,
 		Exists = 10,
-		Enumerate = 11
+		Enumerate = 11,
+		RemoveAfterMark = 12
 	}
 }
