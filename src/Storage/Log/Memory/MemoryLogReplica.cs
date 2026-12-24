@@ -178,53 +178,63 @@ namespace BigRedProf.Data.Storage.Log
 		internal async ValueTask<long> AppendAsync(
 			Guid sessionId,
 			Code expectedWriterToken,
-			long expectedBitOffset,
+			long? expectedBitOffset,
 			Code content,
 			CancellationToken cancellationToken
 		)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			ThrowIfUnavailable();
-			await _store.FaultHook.OnBoundaryAsync(
-				LogFaultPoint.BeforeAppend,
-				cancellationToken
-			).ConfigureAwait(false);
-			ThrowIfUnavailable();
-
-			long endOffset;
-			try
-			{
-				endOffset = _store.Append(
-					sessionId,
-					expectedWriterToken,
-					expectedBitOffset,
-					content
-				);
-			}
-			catch(Exception exception) when (
-				exception is LogException
-				|| exception is ArgumentException
-			)
-			{
-				throw;
-			}
-
+			await _store.EnterAppendAsync(cancellationToken).ConfigureAwait(false);
 			try
 			{
 				await _store.FaultHook.OnBoundaryAsync(
-					LogFaultPoint.AfterAppend,
+					LogFaultPoint.BeforeAppend,
 					cancellationToken
 				).ConfigureAwait(false);
-			}
-			catch(Exception exception)
-			{
-				throw new LogUnknownOutcomeException(
-					"The append committed, but the result could not be confirmed.",
-					exception
-				);
-			}
+				ThrowIfUnavailable();
 
-			return endOffset;
+				long admittedOffset = expectedBitOffset ?? _store.GetCommittedBitLength();
+				long endOffset;
+				try
+				{
+					endOffset = _store.Append(
+						sessionId,
+						expectedWriterToken,
+						admittedOffset,
+						content
+					);
+				}
+				catch(Exception exception) when (
+					exception is LogException
+					|| exception is ArgumentException
+				)
+				{
+					throw;
+				}
+
+				try
+				{
+					await _store.FaultHook.OnBoundaryAsync(
+						LogFaultPoint.AfterAppend,
+						cancellationToken
+					).ConfigureAwait(false);
+				}
+				catch(Exception exception)
+				{
+					_store.ReleaseWriter(sessionId);
+					throw new LogUnknownOutcomeException(
+						"The append committed, but the result could not be confirmed.",
+						exception
+					);
+				}
+
+				return endOffset;
+			}
+			finally
+			{
+				_store.ExitAppend();
+			}
 		}
 
 		/// <summary>

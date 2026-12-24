@@ -15,6 +15,7 @@ namespace BigRedProf.Data.Storage.Log
 		private readonly Guid _sessionId;
 		private readonly Code _writerToken;
 		private bool _disposed;
+		private bool _faulted;
 		#endregion
 
 		#region constructors
@@ -41,6 +42,7 @@ namespace BigRedProf.Data.Storage.Log
 			InitialBitOffset = initialBitOffset;
 			_writerToken = writerToken;
 			_disposed = false;
+			_faulted = false;
 		}
 		#endregion
 
@@ -56,21 +58,29 @@ namespace BigRedProf.Data.Storage.Log
 		/// <inheritdoc/>
 		public ValueTask<long> AppendAsync(
 			Code expectedWriterToken,
+			Code content,
+			CancellationToken cancellationToken = default
+		)
+		{
+			ThrowIfUnusable(expectedWriterToken, content);
+			return _replica.AppendAsync(
+				_sessionId,
+				expectedWriterToken,
+				null,
+				content,
+				cancellationToken
+			);
+		}
+
+		/// <inheritdoc/>
+		public ValueTask<long> AppendAsync(
+			Code expectedWriterToken,
 			long expectedBitOffset,
 			Code content,
 			CancellationToken cancellationToken = default
 		)
 		{
-			if(expectedWriterToken == null)
-				throw new ArgumentNullException(nameof(expectedWriterToken));
-			if(content == null)
-				throw new ArgumentNullException(nameof(content));
-			if(_disposed)
-				throw new LogStaleSessionException();
-
-			if(expectedWriterToken != _writerToken)
-				throw new LogTokenMismatchException();
-
+			ThrowIfUnusable(expectedWriterToken, content);
 			return _replica.AppendAsync(
 				_sessionId,
 				expectedWriterToken,
@@ -78,6 +88,15 @@ namespace BigRedProf.Data.Storage.Log
 				content,
 				cancellationToken
 			);
+		}
+
+		/// <summary>
+		/// Marks this session faulted after an unknown append outcome.
+		/// </summary>
+		internal void Fault()
+		{
+			_faulted = true;
+			_replica.ReleaseWriter(_sessionId);
 		}
 		#endregion
 
@@ -92,6 +111,24 @@ namespace BigRedProf.Data.Storage.Log
 			}
 
 			return default;
+		}
+		#endregion
+
+		#region private methods
+		private void ThrowIfUnusable(
+			Code expectedWriterToken,
+			Code content
+		)
+		{
+			if(expectedWriterToken == null)
+				throw new ArgumentNullException(nameof(expectedWriterToken));
+			if(content == null)
+				throw new ArgumentNullException(nameof(content));
+			if(_disposed || _faulted)
+				throw new LogStaleSessionException();
+
+			if(expectedWriterToken != _writerToken)
+				throw new LogTokenMismatchException();
 		}
 		#endregion
 	}

@@ -95,9 +95,75 @@ namespace BigRedProf.Data.Storage.Test.Log
 						await writer.AppendAsync(new Code("101"));
 					}
 				);
+
+				await Assert.ThrowsAsync<LogStaleSessionException>(
+					async () =>
+					{
+						await writer.AppendAsync(new Code("00"));
+					}
+				);
 			}
 
 			Assert.Equal(3, await log.GetCommittedBitLengthAsync());
+		}
+
+		[Fact]
+		public async Task PipelinedUnconditionalAppendsCommitInSubmissionOrder()
+		{
+			ControllableLogFaultHook hook = new ControllableLogFaultHook();
+			MemoryLogProvider provider = new MemoryLogProvider(hook);
+			ILog log = await LogTestHelpers.CreateLogAsync(
+				provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken()
+			);
+
+			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				hook.ArmPause(LogFaultPoint.BeforeAppend);
+				Task<long> first = writer.AppendAsync(new Code("101")).AsTask();
+				await hook.WaitUntilReachedAsync(LogFaultPoint.BeforeAppend);
+				Task<long> second = writer.AppendAsync(new Code("00")).AsTask();
+
+				Assert.Equal(0, await log.GetCommittedBitLengthAsync());
+				Assert.False(first.IsCompleted);
+				Assert.False(second.IsCompleted);
+
+				hook.Release(LogFaultPoint.BeforeAppend);
+				Assert.Equal(3, await first);
+				Assert.Equal(5, await second);
+			}
+
+			Assert.Equal(5, await log.GetCommittedBitLengthAsync());
+			ILogReplica replica = ((LogHandle)log).Replica;
+			Assert.Equal(new Code("10100"), await replica.ReadExactlyAsync(0, 5));
+		}
+
+		[Fact]
+		public async Task DisposeWaitsForAnAppendPausedAfterCommit()
+		{
+			ControllableLogFaultHook hook = new ControllableLogFaultHook();
+			MemoryLogProvider provider = new MemoryLogProvider(hook);
+			ILog log = await LogTestHelpers.CreateLogAsync(
+				provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken()
+			);
+
+			ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken());
+			hook.ArmPause(LogFaultPoint.AfterAppend);
+			Task<long> appendTask = writer.AppendAsync(new Code("101")).AsTask();
+			await hook.WaitUntilReachedAsync(LogFaultPoint.AfterAppend);
+
+			Task disposeTask = writer.DisposeAsync().AsTask();
+			Assert.False(disposeTask.IsCompleted);
+			Assert.Equal(3, await log.GetCommittedBitLengthAsync());
+
+			hook.Release(LogFaultPoint.AfterAppend);
+			Assert.Equal(3, await appendTask);
+			await disposeTask;
 		}
 
 		[Fact]
