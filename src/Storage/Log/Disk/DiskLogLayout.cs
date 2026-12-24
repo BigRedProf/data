@@ -392,7 +392,7 @@ namespace BigRedProf.Data.Storage.Log
 				path,
 				FileMode.Open,
 				FileAccess.Read,
-				FileShare.Read
+				FileShare.ReadWrite | FileShare.Delete
 			))
 			{
 				if(stream.Length > int.MaxValue)

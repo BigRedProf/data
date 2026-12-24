@@ -91,6 +91,7 @@ namespace BigRedProf.Data.Storage.Log
 				LogFaultPoint.AfterRead,
 				cancellationToken
 			).ConfigureAwait(false);
+			ThrowIfUnavailable();
 			return bits;
 		}
 

@@ -286,7 +286,7 @@ namespace BigRedProf.Data.Storage.Log
 					path,
 					FileMode.Open,
 					FileAccess.Read,
-					FileShare.ReadWrite
+					FileShare.ReadWrite | FileShare.Delete
 				))
 				{
 					long requiredBytes = DiskLogLayout.GetPackedByteCount(committedBitsInSegment);
@@ -360,7 +360,7 @@ namespace BigRedProf.Data.Storage.Log
 					path,
 					FileMode.Open,
 					FileAccess.Read,
-					FileShare.ReadWrite
+					FileShare.ReadWrite | FileShare.Delete
 				))
 				{
 					long requiredBytes = DiskLogLayout.GetPackedByteCount(committedBits);

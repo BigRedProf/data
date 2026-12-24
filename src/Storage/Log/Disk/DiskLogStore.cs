@@ -20,6 +20,12 @@ namespace BigRedProf.Data.Storage.Log
 		private readonly ILogFaultHook _faultHook;
 		private readonly List<Waiter> _waiters;
 		private Code _writerToken;
+
+		/// <summary>
+		/// Test seam invoked after an exact read snapshots the committed length
+		/// and before segment files are read.
+		/// </summary>
+		internal Action? AfterReadLengthSnapshot;
 		private long _committedBitLength;
 		private Guid _activeSessionId;
 		private int _nextSessionNumber;
@@ -147,13 +153,27 @@ namespace BigRedProf.Data.Storage.Log
 				committedBitLength = _committedBitLength;
 			}
 
-			return DiskLogBitStorage.ReadExactly(
-				_logDirectory,
-				_definition.SegmentCapacityBits,
-				committedBitLength,
-				bitOffset,
-				bitCount
-			);
+			Action? pause = AfterReadLengthSnapshot;
+			if(pause != null)
+				pause();
+
+			try
+			{
+				Code bits = DiskLogBitStorage.ReadExactly(
+					_logDirectory,
+					_definition.SegmentCapacityBits,
+					committedBitLength,
+					bitOffset,
+					bitCount
+				);
+				ThrowIfDestroyedAfterUnlockedRead();
+				return bits;
+			}
+			catch(Exception)
+			{
+				ThrowIfDestroyedAfterUnlockedRead();
+				throw;
+			}
 		}
 
 		/// <summary>
@@ -264,14 +284,22 @@ namespace BigRedProf.Data.Storage.Log
 
 			try
 			{
-				StageAppend(
-					stagingDirectory,
-					stagingToken,
-					previousLength,
-					endOffset,
-					content,
-					stagedSegments
-				);
+				try
+				{
+					StageAppend(
+						stagingDirectory,
+						stagingToken,
+						previousLength,
+						endOffset,
+						content,
+						stagedSegments
+					);
+				}
+				catch(Exception)
+				{
+					ThrowIfDestroyedAfterUnlockedRead();
+					throw;
+				}
 
 				lock(_gate)
 				{
@@ -791,6 +819,14 @@ namespace BigRedProf.Data.Storage.Log
 					"The stored segment digest record is damaged or unreadable.",
 					exception
 				);
+			}
+		}
+
+		private void ThrowIfDestroyedAfterUnlockedRead()
+		{
+			lock(_gate)
+			{
+				ThrowIfDestroyed();
 			}
 		}
 
