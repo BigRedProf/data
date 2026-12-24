@@ -187,6 +187,19 @@ namespace BigRedProf.Data.Storage.Chronicles
 			: base(message)
 		{
 		}
+
+		/// <summary>
+		/// Creates an invalid-bookmark outcome with an inner cause.
+		/// </summary>
+		/// <param name="message">The outcome message. Must not be null.</param>
+		/// <param name="innerException">The inner cause. Must not be null.</param>
+		public ChronicleInvalidBookmarkException(
+			string message,
+			Exception innerException
+		)
+			: base(message, innerException)
+		{
+		}
 		#endregion
 	}
 

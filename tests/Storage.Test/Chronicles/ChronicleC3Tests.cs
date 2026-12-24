@@ -273,6 +273,294 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 		}
 		#endregion
 
+		#region catalog-less follow does not busy-spin on a partial tail
+		[Fact]
+		public async Task FollowDoesNotBusySpinOnPartialTransactionTailAndCatchesUpOnceComplete()
+		{
+			Guid logId = new Guid("c3c30000-0000-4000-8000-000000000040");
+			Code writerToken = ChronicleTestHelpers.WriterTokenA();
+			MemoryLogProvider sourceProvider = new MemoryLogProvider();
+			ILog sourceLog = await ChronicleTestHelpers.CreateLogAsync(sourceProvider, logId, writerToken);
+			IPiedPiper piedPiper = ChronicleTestHelpers.CreatePiedPiper();
+
+			ChronicleBookmark genesisTail;
+			await using(Chronicle writer = await Chronicle.CreateAsync(
+				sourceLog,
+				piedPiper,
+				writerToken,
+				ChronicleConstants.DefaultMediaResourceHistoryToken,
+				ChronicleTestHelpers.GameAndCrowdDefinitions()
+			))
+			{
+				genesisTail = await writer.GetTailBookmarkAsync();
+			}
+
+			// Build one complete transaction's bits in isolation (same Story
+			// definitions, so the encoding is identical) so they can be dripped
+			// onto the source a few bits at a time without a real Draft publish,
+			// which always commits a whole transaction atomically.
+			Guid scratchLogId = new Guid("c3c30000-0000-4000-8000-000000000041");
+			MemoryLogProvider scratchProvider = new MemoryLogProvider();
+			ILog scratchLog = await ChronicleTestHelpers.CreateLogAsync(
+				scratchProvider,
+				scratchLogId,
+				writerToken
+			);
+			Code transactionBits;
+			await using(Chronicle scratch = await Chronicle.CreateAsync(
+				scratchLog,
+				piedPiper,
+				writerToken,
+				ChronicleConstants.DefaultMediaResourceHistoryToken,
+				ChronicleTestHelpers.GameAndCrowdDefinitions()
+			))
+			{
+				ChronicleBookmark before = await scratch.GetTailBookmarkAsync();
+				await PublishGameAsync(scratch, 99);
+				ChronicleBookmark after = await scratch.GetTailBookmarkAsync();
+				LogHandle scratchHandle = (LogHandle)scratchLog;
+				int length = (int)(after.BitOffset - before.BitOffset);
+				transactionBits = await scratchHandle.Replica.ReadExactlyAsync(before.BitOffset, length);
+			}
+
+			int halfLength = transactionBits.Length / 2;
+			Assert.InRange(halfLength, 1, transactionBits.Length - 1);
+			Code firstHalf = transactionBits[0, halfLength];
+			Code secondHalf = transactionBits[halfLength, transactionBits.Length - halfLength];
+
+			await using(ILogWriter rawWriter = await sourceLog.OpenWriterAsync(writerToken))
+			{
+				await rawWriter.AppendAsync(firstHalf);
+			}
+
+			ChronicleCountingLog countingLog = new ChronicleCountingLog(sourceLog);
+			await using(Chronicle followSource = await Chronicle.OpenAsync(countingLog, piedPiper))
+			{
+				MemoryLogProvider destinationProvider = new MemoryLogProvider();
+				ILog destinationLog = await ChronicleTestHelpers.CreateLogAsync(
+					destinationProvider,
+					logId,
+					ChronicleTestHelpers.WriterTokenB()
+				);
+
+				await using(ILogWriter destinationWriter = await destinationLog.OpenWriterAsync(
+					ChronicleTestHelpers.WriterTokenB()
+				))
+				{
+					// Catch up to Genesis first; FollowAsync only ever copies new
+					// transactions past the destination's own current committed length.
+					await ChronicleHistoryCopier.CopyAsync(
+						followSource,
+						destinationWriter,
+						0,
+						genesisTail
+					);
+
+					TaskCompletionSource<ChronicleCopyProgress> firstProgress =
+						new TaskCompletionSource<ChronicleCopyProgress>(
+							TaskCreationOptions.RunContinuationsAsynchronously
+						);
+					using(CancellationTokenSource cts = new CancellationTokenSource())
+					{
+						Task followTask = ChronicleHistoryCopier.FollowAsync(
+							followSource,
+							destinationWriter,
+							genesisTail.BitOffset,
+							progress => firstProgress.TrySetResult(progress),
+							cts.Token
+						).AsTask();
+
+						// Give the follower a real window to spin in, if it's going to.
+						await Task.Delay(TimeSpan.FromMilliseconds(200));
+						Assert.False(firstProgress.Task.IsCompleted);
+						Assert.True(
+							countingLog.WaitForContentCount <= 5,
+							"FollowAsync busy-spun on the committed partial transaction tail "
+								+ "instead of waiting (" + countingLog.WaitForContentCount
+								+ " waits observed in 200ms)."
+						);
+
+						await using(ILogWriter completer = await sourceLog.OpenWriterAsync(writerToken))
+						{
+							await completer.AppendAsync(secondHalf);
+						}
+
+						Task firstProgressOrTimeout = await Task.WhenAny(
+							firstProgress.Task,
+							followTask,
+							Task.Delay(TimeSpan.FromSeconds(15))
+						);
+						if(firstProgressOrTimeout == followTask && followTask.IsFaulted)
+							await followTask;
+						Assert.Same(firstProgress.Task, firstProgressOrTimeout);
+
+						ChronicleCopyProgress observed = await firstProgress.Task;
+						Assert.Equal(1, observed.TransactionsCopied);
+						Assert.Equal(
+							genesisTail.BitOffset + transactionBits.Length,
+							observed.CopiedThroughBitOffset
+						);
+
+						cts.Cancel();
+						Task followOrTimeout = await Task.WhenAny(
+							followTask,
+							Task.Delay(TimeSpan.FromSeconds(15))
+						);
+						Assert.Same(followTask, followOrTimeout);
+						await Assert.ThrowsAnyAsync<OperationCanceledException>(() => followTask);
+					}
+				}
+			}
+		}
+		#endregion
+
+		#region upToBookmark validation
+		[Fact]
+		public async Task CopyAsyncRejectsOutOfContractUpToBookmarks()
+		{
+			Guid logId = new Guid("c3c30000-0000-4000-8000-000000000050");
+			MemoryLogProvider sourceProvider = new MemoryLogProvider();
+			ILog sourceLog = await ChronicleTestHelpers.CreateLogAsync(sourceProvider, logId);
+			IPiedPiper piedPiper = ChronicleTestHelpers.CreatePiedPiper();
+
+			await using(Chronicle source = await Chronicle.CreateAsync(
+				sourceLog,
+				piedPiper,
+				ChronicleTestHelpers.EmptyToken(),
+				ChronicleConstants.DefaultMediaResourceHistoryToken,
+				ChronicleTestHelpers.GameAndCrowdDefinitions()
+			))
+			{
+				ChronicleBookmark genesisTail = await source.GetTailBookmarkAsync();
+				await PublishGameAsync(source, 1);
+				ChronicleBookmark afterFirst = await source.GetTailBookmarkAsync();
+				await PublishGameAsync(source, 2);
+				ChronicleBookmark afterSecond = await source.GetTailBookmarkAsync();
+
+				MemoryLogProvider destinationProvider = new MemoryLogProvider();
+				ILog destinationLog = await ChronicleTestHelpers.CreateLogAsync(
+					destinationProvider,
+					logId,
+					ChronicleTestHelpers.WriterTokenA()
+				);
+
+				await using(ILogWriter destinationWriter = await destinationLog.OpenWriterAsync(
+					ChronicleTestHelpers.WriterTokenA()
+				))
+				{
+					// Wrong Chronicle: a bookmark that is perfectly valid, just not this history's.
+					Guid otherLogId = new Guid("c3c30000-0000-4000-8000-000000000051");
+					MemoryLogProvider otherProvider = new MemoryLogProvider();
+					ILog otherLog = await ChronicleTestHelpers.CreateLogAsync(otherProvider, otherLogId);
+					ChronicleBookmark otherTail;
+					await using(Chronicle other = await Chronicle.CreateAsync(
+						otherLog,
+						piedPiper,
+						ChronicleTestHelpers.EmptyToken()
+					))
+					{
+						otherTail = await other.GetTailBookmarkAsync();
+					}
+
+					ChronicleInvalidBookmarkException wrongChronicle =
+						await Assert.ThrowsAsync<ChronicleInvalidBookmarkException>(
+							() => ChronicleHistoryCopier.CopyAsync(
+								source,
+								destinationWriter,
+								0,
+								otherTail
+							).AsTask()
+						);
+					Assert.Contains("different Chronicle", wrongChronicle.Message);
+
+					// Divergent prefix: right identity and offset, wrong checksum.
+					ChronicleBookmark divergentPrefix = new ChronicleBookmark(
+						source.ChronicleLogId,
+						new LogBookmark(
+							source.ChronicleLogId,
+							afterFirst.BitOffset,
+							genesisTail.LogBookmark.Checksum
+						)
+					);
+					ChronicleInvalidBookmarkException divergent =
+						await Assert.ThrowsAsync<ChronicleInvalidBookmarkException>(
+							() => ChronicleHistoryCopier.CopyAsync(
+								source,
+								destinationWriter,
+								0,
+								divergentPrefix
+							).AsTask()
+						);
+					Assert.Contains("checksum", divergent.Message);
+
+					// Mid-transaction offset: a genuinely valid prefix checksum that still
+					// does not land on a committed transaction boundary.
+					long midOffset = afterFirst.BitOffset + 1;
+					Assert.InRange(midOffset, afterFirst.BitOffset + 1, afterSecond.BitOffset - 1);
+					LogBookmark midLogBookmark = await sourceLog.Integrity.GetBookmarkAsync(midOffset);
+					ChronicleBookmark midTransaction = new ChronicleBookmark(
+						source.ChronicleLogId,
+						midLogBookmark
+					);
+					ChronicleInvalidBookmarkException midBoundary =
+						await Assert.ThrowsAsync<ChronicleInvalidBookmarkException>(
+							() => ChronicleHistoryCopier.CopyAsync(
+								source,
+								destinationWriter,
+								0,
+								midTransaction
+							).AsTask()
+						);
+					Assert.Contains("transaction boundary", midBoundary.Message);
+
+					// Beyond available history: past the current source tail entirely.
+					ChronicleBookmark beyondHistory = new ChronicleBookmark(
+						source.ChronicleLogId,
+						new LogBookmark(
+							source.ChronicleLogId,
+							afterSecond.BitOffset + 64,
+							afterSecond.LogBookmark.Checksum
+						)
+					);
+					ChronicleInvalidBookmarkException beyond =
+						await Assert.ThrowsAsync<ChronicleInvalidBookmarkException>(
+							() => ChronicleHistoryCopier.CopyAsync(
+								source,
+								destinationWriter,
+								0,
+								beyondHistory
+							).AsTask()
+						);
+					Assert.Contains("committed history", beyond.Message);
+
+					// Behind the destination's own progress: already resumed past this point.
+					ChronicleInvalidBookmarkException behind =
+						await Assert.ThrowsAsync<ChronicleInvalidBookmarkException>(
+							() => ChronicleHistoryCopier.CopyAsync(
+								source,
+								destinationWriter,
+								afterSecond.BitOffset,
+								afterFirst
+							).AsTask()
+						);
+					Assert.Contains("destination's current position", behind.Message);
+
+					// None of the rejected attempts may have appended anything.
+					Assert.Equal(0, await destinationLog.GetCommittedBitLengthAsync());
+
+					// A genuine, valid bookmark still copies correctly after all the rejections above.
+					ChronicleCopyProgress accepted = await ChronicleHistoryCopier.CopyAsync(
+						source,
+						destinationWriter,
+						0,
+						afterFirst
+					);
+					Assert.Equal(afterFirst.BitOffset, accepted.CopiedThroughBitOffset);
+				}
+			}
+		}
+		#endregion
+
 		#region isolated restore
 		[Fact]
 		public async Task IsolatedRestoreExposesRetainedSuppressesDestroyedAndFlagsMissingWithoutMutatingSource()

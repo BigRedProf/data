@@ -321,6 +321,7 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			_inner = inner;
 			ReadAvailableCount = 0;
 			BitsRead = 0;
+			WaitForContentCount = 0;
 		}
 		#endregion
 
@@ -332,6 +333,12 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 		}
 
 		public long BitsRead
+		{
+			get;
+			private set;
+		}
+
+		public int WaitForContentCount
 		{
 			get;
 			private set;
@@ -387,6 +394,11 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			ReadAvailableCount++;
 			BitsRead += bitCount;
 		}
+
+		internal void RecordWaitForContent()
+		{
+			WaitForContentCount++;
+		}
 		#endregion
 
 		#region nested types
@@ -436,6 +448,7 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				System.Threading.CancellationToken cancellationToken = default
 			)
 			{
+				_log.RecordWaitForContent();
 				return _inner.WaitForContentAsync(cancellationToken);
 			}
 			#endregion

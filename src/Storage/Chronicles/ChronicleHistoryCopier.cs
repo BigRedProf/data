@@ -48,6 +48,16 @@ namespace BigRedProf.Data.Storage.Chronicles
 				);
 			}
 
+			if(upToBookmark != null)
+			{
+				await ValidateUpToBookmarkAsync(
+					source,
+					destinationBitOffset,
+					upToBookmark,
+					cancellationToken
+				).ConfigureAwait(false);
+			}
+
 			long copiedBitOffset = destinationBitOffset;
 			ChronicleBookmark? lastBookmark = null;
 			int transactionsCopied = 0;
@@ -138,8 +148,18 @@ namespace BigRedProf.Data.Storage.Chronicles
 					onProgress?.Invoke(progress);
 				}
 
+				// A committed partial transaction can sit past the last whole
+				// transaction boundary. Waiting there would see that partial tail
+				// as "new content" every pass and spin without blocking, so wait
+				// beyond the raw tail actually observed instead.
+				long rawTailBitOffset = await source.Log.GetCommittedBitLengthAsync(
+					cancellationToken
+				).ConfigureAwait(false);
+				if(rawTailBitOffset < bitOffset)
+					rawTailBitOffset = bitOffset;
+
 				await using(ILogReader waiter = await source.Log.OpenReaderAsync(
-					bitOffset,
+					rawTailBitOffset,
 					cancellationToken
 				).ConfigureAwait(false))
 				{
@@ -150,6 +170,86 @@ namespace BigRedProf.Data.Storage.Chronicles
 		#endregion
 
 		#region private functions
+		/// <summary>
+		/// Rejects an <c>upToBookmark</c> that is out of contract for <paramref name="source"/>:
+		/// a different Chronicle, a divergent prefix, a position behind the destination's
+		/// own progress, or an offset that does not land exactly on a committed transaction
+		/// boundary (mid-transaction, or beyond available history).
+		/// </summary>
+		private static async ValueTask ValidateUpToBookmarkAsync(
+			Chronicle source,
+			long destinationBitOffset,
+			ChronicleBookmark upToBookmark,
+			CancellationToken cancellationToken
+		)
+		{
+			if(upToBookmark.ChronicleLogId != source.ChronicleLogId)
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"The bookmark to copy through belongs to a different Chronicle history."
+				);
+			}
+
+			if(upToBookmark.BitOffset < destinationBitOffset)
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"The bookmark to copy through precedes the destination's current position."
+				);
+			}
+
+			LogBookmark actual;
+			try
+			{
+				actual = await source.Log.Integrity.GetBookmarkAsync(
+					upToBookmark.BitOffset,
+					cancellationToken
+				).ConfigureAwait(false);
+			}
+			catch(LogReplicaBehindException exception)
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"The bookmark to copy through is beyond the source Chronicle's committed history.",
+					exception
+				);
+			}
+
+			if(!actual.Equals(upToBookmark.LogBookmark))
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"The bookmark to copy through does not match this Chronicle's prefix checksum."
+				);
+			}
+
+			ChronicleHistory.ChronicleReplayResult replay = await ChronicleHistory.ReplayCommittedAsync(
+				source.Log,
+				source.PiedPiper,
+				cancellationToken
+			).ConfigureAwait(false);
+			if(!ReplayCoversTransactionBoundary(replay, upToBookmark.BitOffset))
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"The bookmark to copy through does not land on a committed transaction boundary."
+				);
+			}
+		}
+
+		private static bool ReplayCoversTransactionBoundary(
+			ChronicleHistory.ChronicleReplayResult replay,
+			long bitOffset
+		)
+		{
+			if(bitOffset == 0)
+				return true;
+
+			for(int i = 0; i < replay.EndOffsets.Count; ++i)
+			{
+				if(replay.EndOffsets[i] == bitOffset)
+					return true;
+			}
+
+			return false;
+		}
+
 		private static async ValueTask<Code> ReadExactAsync(
 			ILogReader reader,
 			long bitCount,
