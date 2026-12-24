@@ -1,0 +1,165 @@
+using BigRedProf.Data.Core;
+using BigRedProf.Data.Storage.Log;
+using System;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace BigRedProf.Data.Storage.Test.Log
+{
+	public class MemoryLogFaultHookTests
+	{
+		#region fault hook tests
+		[Fact]
+		public async Task PauseBeforeAppendLeavesTheCommittedLengthUnchangedUntilRelease()
+		{
+			ControllableLogFaultHook hook = new ControllableLogFaultHook();
+			MemoryLogProvider provider = new MemoryLogProvider(hook);
+			ILog log = await LogTestHelpers.CreateLogAsync(
+				provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken()
+			);
+
+			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				hook.ArmPause(LogFaultPoint.BeforeAppend);
+				Task<long> appendTask = writer.AppendAsync(new Code("101")).AsTask();
+				await hook.WaitUntilReachedAsync(LogFaultPoint.BeforeAppend);
+
+				Assert.Equal(0, await log.GetCommittedBitLengthAsync());
+				Assert.False(appendTask.IsCompleted);
+
+				hook.Release(LogFaultPoint.BeforeAppend);
+				Assert.Equal(3, await appendTask);
+			}
+
+			Assert.Equal(3, await log.GetCommittedBitLengthAsync());
+		}
+
+		[Fact]
+		public async Task FailureBeforeAppendDoesNotMutateTheLog()
+		{
+			ControllableLogFaultHook hook = new ControllableLogFaultHook();
+			MemoryLogProvider provider = new MemoryLogProvider(hook);
+			ILog log = await LogTestHelpers.CreateLogAsync(
+				provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken()
+			);
+
+			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				await writer.AppendAsync(new Code("101"));
+				hook.ArmFailure(
+					LogFaultPoint.BeforeAppend,
+					new InvalidOperationException("injected append failure")
+				);
+
+				await Assert.ThrowsAsync<InvalidOperationException>(
+					async () =>
+					{
+						await writer.AppendAsync(new Code("00"));
+					}
+				);
+			}
+
+			Assert.Equal(3, await log.GetCommittedBitLengthAsync());
+			ILogReplica replica = ((LogHandle)log).Replica;
+			Assert.Equal(new Code("101"), await replica.ReadExactlyAsync(0, 3));
+		}
+
+		[Fact]
+		public async Task FailureAfterAppendReportsUnknownOutcomeAfterPublication()
+		{
+			ControllableLogFaultHook hook = new ControllableLogFaultHook();
+			MemoryLogProvider provider = new MemoryLogProvider(hook);
+			ILog log = await LogTestHelpers.CreateLogAsync(
+				provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken()
+			);
+
+			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				hook.ArmFailure(
+					LogFaultPoint.AfterAppend,
+					new InvalidOperationException("injected acknowledgment failure")
+				);
+
+				await Assert.ThrowsAsync<LogUnknownOutcomeException>(
+					async () =>
+					{
+						await writer.AppendAsync(new Code("101"));
+					}
+				);
+			}
+
+			Assert.Equal(3, await log.GetCommittedBitLengthAsync());
+		}
+
+		[Fact]
+		public async Task PauseBeforeReadDoesNotReturnBitsUntilRelease()
+		{
+			ControllableLogFaultHook hook = new ControllableLogFaultHook();
+			MemoryLogProvider provider = new MemoryLogProvider(hook);
+			ILog log = await LogTestHelpers.CreateLogAsync(
+				provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken()
+			);
+
+			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				await writer.AppendAsync(new Code("101"));
+			}
+
+			ILogReplica replica = ((LogHandle)log).Replica;
+			hook.ArmPause(LogFaultPoint.BeforeRead);
+			Task<Code> readTask = replica.ReadExactlyAsync(0, 3).AsTask();
+			await hook.WaitUntilReachedAsync(LogFaultPoint.BeforeRead);
+			Assert.False(readTask.IsCompleted);
+
+			hook.Release(LogFaultPoint.BeforeRead);
+			Assert.Equal(new Code("101"), await readTask);
+		}
+
+		[Fact]
+		public async Task FailureBeforeReadDoesNotAdvanceAConsumerCursor()
+		{
+			ControllableLogFaultHook hook = new ControllableLogFaultHook();
+			MemoryLogProvider provider = new MemoryLogProvider(hook);
+			ILog log = await LogTestHelpers.CreateLogAsync(
+				provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken()
+			);
+
+			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				await writer.AppendAsync(new Code("101"));
+			}
+
+			await using(ILogReader reader = await log.OpenReaderAsync(0))
+			{
+				hook.ArmFailure(
+					LogFaultPoint.BeforeRead,
+					new InvalidOperationException("injected read failure")
+				);
+
+				await Assert.ThrowsAsync<InvalidOperationException>(
+					async () =>
+					{
+						await reader.ReadAvailableAsync(3);
+					}
+				);
+				Assert.Equal(0, reader.BitOffset);
+			}
+		}
+		#endregion
+	}
+}
