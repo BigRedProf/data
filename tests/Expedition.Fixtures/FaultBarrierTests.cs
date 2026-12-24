@@ -133,6 +133,63 @@ namespace BigRedProf.Data.Expedition.Fixtures.Test
 		}
 
 		[Fact]
+		public async Task OverlappingPauses_OneReleaseCompletesOnlyTheOldestVisit()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("persist", FaultBarrierMode.Pause);
+				barrier.Script("persist", FaultBarrierMode.Pause);
+
+				Task firstVisit = barrier.ReachAsync("persist");
+				await barrier.WaitForArrivalAsync("persist");
+				Task secondVisit = barrier.ReachAsync("persist");
+				await barrier.WaitForArrivalAsync("persist");
+
+				Assert.False(firstVisit.IsCompleted);
+				Assert.False(secondVisit.IsCompleted);
+
+				barrier.Release("persist");
+				await firstVisit;
+				Assert.True(firstVisit.IsCompletedSuccessfully);
+				Assert.False(secondVisit.IsCompleted);
+
+				barrier.Release("persist");
+				await secondVisit;
+				Assert.True(secondVisit.IsCompletedSuccessfully);
+			}
+		}
+
+		[Fact]
+		public async Task OverlappingPauses_CancelingOneVisitLeavesTheOtherPaused()
+		{
+			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))
+			{
+				barrier.Script("persist", FaultBarrierMode.Pause);
+				barrier.Script("persist", FaultBarrierMode.Pause);
+
+				Task firstVisit = barrier.ReachAsync("persist");
+				await barrier.WaitForArrivalAsync("persist");
+
+				using(CancellationTokenSource cancellation = new CancellationTokenSource())
+				{
+					Task secondVisit = barrier.ReachAsync("persist", cancellation.Token);
+					await barrier.WaitForArrivalAsync("persist");
+
+					cancellation.Cancel();
+					await Assert.ThrowsAnyAsync<OperationCanceledException>(
+						() => secondVisit
+					);
+
+					Assert.False(firstVisit.IsCompleted);
+
+					barrier.Release("persist");
+					await firstVisit;
+					Assert.True(firstVisit.IsCompletedSuccessfully);
+				}
+			}
+		}
+
+		[Fact]
 		public async Task EarlyRelease_DoesNotSatisfyALaterPauseAtTheSameBoundary()
 		{
 			using(FaultBarrier barrier = new FaultBarrier(TimeSpan.FromSeconds(5)))

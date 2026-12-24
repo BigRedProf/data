@@ -171,7 +171,7 @@ namespace BigRedProf.Data.Expedition.Fixtures
 			ThrowIfDisposed();
 
 			FaultBarrierMode mode;
-			TaskCompletionSource<object?>? pauseSource = null;
+			PauseVisit? pauseVisit = null;
 
 			lock(_gate)
 			{
@@ -183,17 +183,16 @@ namespace BigRedProf.Data.Expedition.Fixtures
 
 				if(mode == FaultBarrierMode.Pause)
 				{
-					if(state.Released)
+					if(state.PendingEarlyReleases > 0)
 					{
-						state.Released = false;
-						state.Pause = CreateSource();
+						state.PendingEarlyReleases--;
 						mode = FaultBarrierMode.Continue;
 					}
 					else
 					{
-						pauseSource = state.Pause;
-						state.Arrived = true;
-						state.Arrival.TrySetResult(null);
+						pauseVisit = new PauseVisit();
+						state.PausedVisits.Add(pauseVisit);
+						SignalArrival(state);
 					}
 				}
 			}
@@ -207,21 +206,21 @@ namespace BigRedProf.Data.Expedition.Fixtures
 			if(mode == FaultBarrierMode.Kill)
 				throw new FaultBarrierKilledException(boundaryName);
 
-			if(pauseSource == null)
+			if(pauseVisit == null)
 				throw new InvalidOperationException("Paused boundary is missing its wait source.");
 
 			try
 			{
-				await pauseSource.Task.WaitAsync(_waitTimeout, cancellationToken).ConfigureAwait(false);
+				await pauseVisit.Source.Task.WaitAsync(_waitTimeout, cancellationToken).ConfigureAwait(false);
 			}
 			catch(TimeoutException)
 			{
-				pauseSource.TrySetCanceled();
+				pauseVisit.Source.TrySetCanceled();
 				throw;
 			}
 			catch(OperationCanceledException)
 			{
-				pauseSource.TrySetCanceled();
+				pauseVisit.Source.TrySetCanceled();
 				throw;
 			}
 			finally
@@ -231,10 +230,7 @@ namespace BigRedProf.Data.Expedition.Fixtures
 					if(_disposed == false)
 					{
 						BoundaryState state = GetOrCreateState(boundaryName);
-						state.Arrived = false;
-						state.Released = false;
-						state.Pause = CreateSource();
-						state.Arrival = CreateSource();
+						state.PausedVisits.Remove(pauseVisit);
 					}
 				}
 			}
@@ -242,6 +238,8 @@ namespace BigRedProf.Data.Expedition.Fixtures
 
 		/// <summary>
 		/// Waits until a caller has paused at <paramref name="boundaryName"/>.
+		/// Each successful wait consumes one arrival, so overlapping visits can be
+		/// observed independently.
 		/// </summary>
 		/// <param name="boundaryName">Boundary name. Must not be null or whitespace.</param>
 		/// <param name="cancellationToken">Cancels the wait.</param>
@@ -253,22 +251,36 @@ namespace BigRedProf.Data.Expedition.Fixtures
 			ValidateBoundaryName(boundaryName);
 			ThrowIfDisposed();
 
-			TaskCompletionSource<object?> arrival;
+			TaskCompletionSource<object?> arrivalWaiter;
 			lock(_gate)
 			{
 				ThrowIfDisposed();
 				BoundaryState state = GetOrCreateState(boundaryName);
-				if(state.Arrived)
+				if(state.ArrivalCount > state.ObservedArrivals)
+				{
+					state.ObservedArrivals++;
 					return;
+				}
 
-				arrival = state.Arrival;
+				arrivalWaiter = state.ArrivalWaiter;
 			}
 
-			await arrival.Task.WaitAsync(_waitTimeout, cancellationToken).ConfigureAwait(false);
+			await arrivalWaiter.Task.WaitAsync(_waitTimeout, cancellationToken).ConfigureAwait(false);
+
+			lock(_gate)
+			{
+				if(_disposed == false)
+				{
+					BoundaryState state = GetOrCreateState(boundaryName);
+					if(state.ArrivalCount > state.ObservedArrivals)
+						state.ObservedArrivals++;
+				}
+			}
 		}
 
 		/// <summary>
-		/// Releases a paused visit of <paramref name="boundaryName"/>.
+		/// Releases the oldest paused visit of <paramref name="boundaryName"/>.
+		/// If no visit is paused, records one early release for a later pause.
 		/// </summary>
 		/// <param name="boundaryName">Boundary name. Must not be null or whitespace.</param>
 		public void Release(string boundaryName)
@@ -279,13 +291,21 @@ namespace BigRedProf.Data.Expedition.Fixtures
 			lock(_gate)
 			{
 				BoundaryState state = GetOrCreateState(boundaryName);
-				state.Released = true;
-				state.Pause.TrySetResult(null);
+				if(state.PausedVisits.Count > 0)
+				{
+					PauseVisit oldest = state.PausedVisits[0];
+					state.PausedVisits.RemoveAt(0);
+					oldest.Source.TrySetResult(null);
+				}
+				else
+				{
+					state.PendingEarlyReleases++;
+				}
 			}
 		}
 
 		/// <summary>
-		/// Injects a failure into a paused visit, or scripts the next visit to fail.
+		/// Injects a failure into the oldest paused visit, or scripts the next visit to fail.
 		/// </summary>
 		/// <param name="boundaryName">Boundary name. Must not be null or whitespace.</param>
 		public void Fail(string boundaryName)
@@ -296,9 +316,11 @@ namespace BigRedProf.Data.Expedition.Fixtures
 			lock(_gate)
 			{
 				BoundaryState state = GetOrCreateState(boundaryName);
-				if(state.Arrived)
+				if(state.PausedVisits.Count > 0)
 				{
-					state.Pause.TrySetException(new FaultBarrierFailedException(boundaryName));
+					PauseVisit oldest = state.PausedVisits[0];
+					state.PausedVisits.RemoveAt(0);
+					oldest.Source.TrySetException(new FaultBarrierFailedException(boundaryName));
 				}
 				else
 				{
@@ -308,7 +330,7 @@ namespace BigRedProf.Data.Expedition.Fixtures
 		}
 
 		/// <summary>
-		/// Aborts a paused visit, or scripts the next visit to kill.
+		/// Aborts the oldest paused visit, or scripts the next visit to kill.
 		/// </summary>
 		/// <param name="boundaryName">Boundary name. Must not be null or whitespace.</param>
 		public void Kill(string boundaryName)
@@ -319,9 +341,11 @@ namespace BigRedProf.Data.Expedition.Fixtures
 			lock(_gate)
 			{
 				BoundaryState state = GetOrCreateState(boundaryName);
-				if(state.Arrived)
+				if(state.PausedVisits.Count > 0)
 				{
-					state.Pause.TrySetException(new FaultBarrierKilledException(boundaryName));
+					PauseVisit oldest = state.PausedVisits[0];
+					state.PausedVisits.RemoveAt(0);
+					oldest.Source.TrySetException(new FaultBarrierKilledException(boundaryName));
 				}
 				else
 				{
@@ -343,8 +367,12 @@ namespace BigRedProf.Data.Expedition.Fixtures
 				_disposed = true;
 				foreach(KeyValuePair<string, BoundaryState> pair in _boundaries)
 				{
-					pair.Value.Pause.TrySetCanceled();
-					pair.Value.Arrival.TrySetCanceled();
+					BoundaryState state = pair.Value;
+					for(int i = 0; i < state.PausedVisits.Count; ++i)
+						state.PausedVisits[i].Source.TrySetCanceled();
+
+					state.PausedVisits.Clear();
+					state.ArrivalWaiter.TrySetCanceled();
 				}
 			}
 		}
@@ -369,6 +397,13 @@ namespace BigRedProf.Data.Expedition.Fixtures
 				throw new ObjectDisposedException(nameof(FaultBarrier));
 		}
 
+		private static void SignalArrival(BoundaryState state)
+		{
+			state.ArrivalCount++;
+			state.ArrivalWaiter.TrySetResult(null);
+			state.ArrivalWaiter = CreateSource();
+		}
+
 		private static void ValidateBoundaryName(string boundaryName)
 		{
 			if(string.IsNullOrWhiteSpace(boundaryName))
@@ -382,25 +417,51 @@ namespace BigRedProf.Data.Expedition.Fixtures
 		#endregion
 
 		#region private types
+		private sealed class PauseVisit
+		{
+			#region constructors
+			public PauseVisit()
+			{
+				_source = CreateSource();
+			}
+			#endregion
+
+			#region fields
+			private readonly TaskCompletionSource<object?> _source;
+			#endregion
+
+			#region properties
+			public TaskCompletionSource<object?> Source
+			{
+				get
+				{
+					return _source;
+				}
+			}
+			#endregion
+		}
+
 		private sealed class BoundaryState
 		{
 			#region constructors
 			public BoundaryState()
 			{
 				_modes = new Queue<FaultBarrierMode>();
-				_pause = CreateSource();
-				_arrival = CreateSource();
-				_arrived = false;
-				_released = false;
+				_pausedVisits = new List<PauseVisit>();
+				_arrivalWaiter = CreateSource();
+				_pendingEarlyReleases = 0;
+				_arrivalCount = 0;
+				_observedArrivals = 0;
 			}
 			#endregion
 
 			#region fields
 			private readonly Queue<FaultBarrierMode> _modes;
-			private TaskCompletionSource<object?> _pause;
-			private TaskCompletionSource<object?> _arrival;
-			private bool _arrived;
-			private bool _released;
+			private readonly List<PauseVisit> _pausedVisits;
+			private TaskCompletionSource<object?> _arrivalWaiter;
+			private int _pendingEarlyReleases;
+			private int _arrivalCount;
+			private int _observedArrivals;
 			#endregion
 
 			#region properties
@@ -412,51 +473,59 @@ namespace BigRedProf.Data.Expedition.Fixtures
 				}
 			}
 
-			public TaskCompletionSource<object?> Pause
+			public List<PauseVisit> PausedVisits
 			{
 				get
 				{
-					return _pause;
-				}
-				set
-				{
-					_pause = value;
+					return _pausedVisits;
 				}
 			}
 
-			public TaskCompletionSource<object?> Arrival
+			public TaskCompletionSource<object?> ArrivalWaiter
 			{
 				get
 				{
-					return _arrival;
+					return _arrivalWaiter;
 				}
 				set
 				{
-					_arrival = value;
+					_arrivalWaiter = value;
 				}
 			}
 
-			public bool Arrived
+			public int PendingEarlyReleases
 			{
 				get
 				{
-					return _arrived;
+					return _pendingEarlyReleases;
 				}
 				set
 				{
-					_arrived = value;
+					_pendingEarlyReleases = value;
 				}
 			}
 
-			public bool Released
+			public int ArrivalCount
 			{
 				get
 				{
-					return _released;
+					return _arrivalCount;
 				}
 				set
 				{
-					_released = value;
+					_arrivalCount = value;
+				}
+			}
+
+			public int ObservedArrivals
+			{
+				get
+				{
+					return _observedArrivals;
+				}
+				set
+				{
+					_observedArrivals = value;
 				}
 			}
 			#endregion
