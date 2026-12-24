@@ -111,6 +111,72 @@ namespace BigRedProf.Data.Storage.Test.Stories
 			Assert.True(countingLog.ReadAvailableCount >= expectedReads);
 			Assert.True(countingLog.ReadAvailableCount <= expectedReads + 1);
 		}
+
+		[Fact]
+		public async Task LargeCompositeScribbleAmortizesDecodeRetries()
+		{
+			MemoryLogProvider provider = new MemoryLogProvider();
+			ILog innerLog = await StoryTestHelpers.CreateLogAsync(
+				provider,
+				StoryTestHelpers.PrimaryLogId
+			);
+			IPiedPiper piedPiper = StoryTestHelpers.CreatePiedPiper();
+			TextTrail trail = CreateLargeTextTrail();
+			Code packed = StoryTestHelpers.PackModel(
+				piedPiper,
+				trail,
+				CoreSchema.TextTrail
+			);
+			Assert.True(packed.Length >= 262144);
+
+			await using(ILogWriter writer = await innerLog.OpenWriterAsync(StoryTestHelpers.EmptyToken()))
+			{
+				Story writerStory = new Story(innerLog, piedPiper);
+				IScribe<TextTrail> scribe = writerStory.GetScribe<TextTrail>(
+					writer,
+					CoreSchema.TextTrail
+				);
+				Assert.Equal(packed.Length, await scribe.ScribbleAsync(trail));
+			}
+
+			CountingPackRat<TextTrail> countingPackRat = new CountingPackRat<TextTrail>(
+				piedPiper,
+				piedPiper.GetPackRat<TextTrail>(CoreSchema.TextTrail)
+			);
+			IPiedPiper countingPiedPiper = StoryTestHelpers.CreatePiedPiper();
+			countingPiedPiper.RegisterPackRat(
+				countingPackRat,
+				StoryTestSchemas.CountingTextTrail
+			);
+
+			StoryCountingLog countingLog = new StoryCountingLog(innerLog);
+			Story story = new Story(countingLog, countingPiedPiper);
+
+			await using(IStoryteller<TextTrail> teller = await story.GetStorytellerAsync<TextTrail>(
+				StoryTestSchemas.CountingTextTrail
+			))
+			{
+				Assert.True(await teller.HasScribbleForMeAsync());
+				TextTrail told = await teller.TellAsync();
+				Assert.True(trail.Equals(told));
+				Assert.Equal(packed.Length, teller.BitOffset);
+			}
+
+			Assert.True(countingPackRat.DecodeCount <= 10);
+			Assert.True(countingPackRat.DecodeCount >= 1);
+			Assert.Equal(packed.Length, countingLog.BitsRead);
+		}
+		#endregion
+
+		#region private functions
+		private static TextTrail CreateLargeTextTrail()
+		{
+			string[] segments = new string[6000];
+			for(int i = 0; i < segments.Length; ++i)
+				segments[i] = "trail-segment-" + i.ToString("D4");
+
+			return new TextTrail(segments);
+		}
 		#endregion
 	}
 }

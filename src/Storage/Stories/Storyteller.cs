@@ -149,6 +149,7 @@ namespace BigRedProf.Data.Storage.Stories
 			CancellationToken cancellationToken
 		)
 		{
+			int chunkSize = ReadChunkBits;
 			while(true)
 			{
 				if(_buffer.Length > 0)
@@ -162,17 +163,29 @@ namespace BigRedProf.Data.Storage.Stories
 				if(remainingCapacity <= 0)
 					return DecodeAttempt.Incomplete();
 
-				int chunkBits = remainingCapacity > ReadChunkBits
-					? ReadChunkBits
-					: remainingCapacity;
+				int requestBits = chunkSize;
+				if(requestBits > remainingCapacity)
+					requestBits = remainingCapacity;
+
 				Code bits = await _reader.ReadAvailableAsync(
-					chunkBits,
+					requestBits,
 					cancellationToken
 				).ConfigureAwait(false);
 				if(bits.Length == 0)
 					return DecodeAttempt.Incomplete();
 
 				_buffer.Append(bits);
+
+				if(bits.Length < requestBits)
+				{
+					DecodeAttempt tailAttempt = TryDecode();
+					if(tailAttempt.IsComplete)
+						return tailAttempt;
+
+					return DecodeAttempt.Incomplete();
+				}
+
+				chunkSize = DoubleChunkSize(chunkSize);
 			}
 		}
 
@@ -234,6 +247,15 @@ namespace BigRedProf.Data.Storage.Stories
 		{
 			if(_disposed)
 				throw new ObjectDisposedException(nameof(Storyteller<T>));
+		}
+
+		private static int DoubleChunkSize(int chunkSize)
+		{
+			long doubled = (long)chunkSize * 2L;
+			if(doubled > Code.MaxLength)
+				return Code.MaxLength;
+
+			return (int)doubled;
 		}
 
 		private static bool IsTruncatedInput(Exception exception)
