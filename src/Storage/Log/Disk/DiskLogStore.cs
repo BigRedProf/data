@@ -532,17 +532,37 @@ namespace BigRedProf.Data.Storage.Log
 		/// </summary>
 		public void Close()
 		{
-			List<Waiter> waiters;
+			List<Waiter> waiters = FenceClosed();
+			WakeClosedWaiters(waiters);
+		}
+
+		/// <summary>
+		/// Fences the store closed under <c>_gate</c> and returns waiters to wake later.
+		/// </summary>
+		/// <returns>The waiters that must be completed after the store is fenced.</returns>
+		internal List<Waiter> FenceClosed()
+		{
 			lock(_gate)
 			{
 				if(_closed)
-					return;
+					return new List<Waiter>();
 
 				_closed = true;
 				_activeSessionId = Guid.Empty;
-				waiters = new List<Waiter>(_waiters);
+				List<Waiter> waiters = new List<Waiter>(_waiters);
 				_waiters.Clear();
+				return waiters;
 			}
+		}
+
+		/// <summary>
+		/// Completes waiters after the store has been fenced closed.
+		/// </summary>
+		/// <param name="waiters">The waiters to complete. Must not be null.</param>
+		internal static void WakeClosedWaiters(List<Waiter> waiters)
+		{
+			if(waiters == null)
+				throw new ArgumentNullException(nameof(waiters));
 
 			for(int i = 0; i < waiters.Count; ++i)
 				waiters[i].Completion.TrySetException(new ObjectDisposedException(nameof(DiskLogStore)));
@@ -1030,7 +1050,7 @@ namespace BigRedProf.Data.Storage.Log
 			#endregion
 		}
 
-		private sealed class Waiter
+		internal sealed class Waiter
 		{
 			#region constructors
 			public Waiter(long bitOffset)

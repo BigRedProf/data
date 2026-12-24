@@ -274,6 +274,87 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 		}
 
 		[Fact]
+		public async Task ConcurrentDisposeAndReopenFencesRetiredWritersBeforeRecovery()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					8,
+					LogTestHelpers.EmptyToken()
+				);
+				ILogWriter retainedWriter = await log.OpenWriterAsync(LogTestHelpers.EmptyToken());
+
+				TaskCompletionSource<bool> reached = new TaskCompletionSource<bool>(
+					TaskCreationOptions.RunContinuationsAsynchronously
+				);
+				TaskCompletionSource<bool> release = new TaskCompletionSource<bool>(
+					TaskCreationOptions.RunContinuationsAsynchronously
+				);
+				harness.Provider.BeforeFenceRetiredStores = delegate
+				{
+					reached.TrySetResult(true);
+					release.Task.GetAwaiter().GetResult();
+				};
+
+				Task disposeTask = Task.Run(() => harness.Provider.Dispose());
+				await reached.Task;
+
+				TaskCompletionSource<bool> registerWaiting = new TaskCompletionSource<bool>(
+					TaskCreationOptions.RunContinuationsAsynchronously
+				);
+				DiskLogProvider.TestBeforeRegisterRoot = delegate
+				{
+					registerWaiting.TrySetResult(true);
+				};
+
+				DiskLogProvider? reopenedProvider = null;
+				Task<ILog> reopenTask = Task.Run(
+					async () =>
+					{
+						reopenedProvider = new DiskLogProvider(harness.RootDirectory);
+						return await reopenedProvider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+					}
+				);
+
+				await registerWaiting.Task;
+				Assert.False(reopenTask.IsCompleted);
+
+				release.TrySetResult(true);
+				await disposeTask;
+				ILog reopened = await reopenTask;
+				DiskLogProvider.TestBeforeRegisterRoot = null;
+
+				try
+				{
+					await using(ILogWriter successor = await reopened.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+					{
+						Assert.Equal(3, await successor.AppendAsync(new Code("111")));
+					}
+
+					await Assert.ThrowsAsync<LogStaleSessionException>(
+						async () =>
+						{
+							await retainedWriter.AppendAsync(new Code("000"));
+						}
+					);
+					await retainedWriter.DisposeAsync();
+
+					ILogReplica replica = ((LogHandle)reopened).Replica;
+					Assert.Equal(3, await reopened.GetCommittedBitLengthAsync());
+					Assert.Equal(new Code("111"), await replica.ReadExactlyAsync(0, 3));
+				}
+				finally
+				{
+					DiskLogProvider.TestBeforeRegisterRoot = null;
+					harness.Provider.BeforeFenceRetiredStores = null;
+					if(reopenedProvider != null)
+						reopenedProvider.Dispose();
+				}
+			}
+		}
+
+		[Fact]
 		public async Task ConcurrentDestroyLeavesTheReplicaUnavailableToBothProviders()
 		{
 			using(DiskLogTestHarness harness = new DiskLogTestHarness())
