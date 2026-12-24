@@ -106,6 +106,26 @@ namespace BigRedProf.Data.Storage.Chronicles
 			MediaClaimLedger ledger
 		)
 		{
+			return Copy(source, destination, contentId, ledger, null);
+		}
+
+		/// <summary>
+		/// Copies <paramref name="contentId"/> from <paramref name="source"/> to <paramref name="destination"/>.
+		/// </summary>
+		/// <param name="source">The source Vault. Must not be null.</param>
+		/// <param name="destination">The destination Vault. Must not be null.</param>
+		/// <param name="contentId">The content identity. Must not be null.</param>
+		/// <param name="ledger">The claim ledger. Must not be null.</param>
+		/// <param name="pendingWork">Pending deposits that must not be cleaned up, or null.</param>
+		/// <returns>The transfer outcome.</returns>
+		public MediaTransferOutcome Copy(
+			VaultStore source,
+			VaultStore destination,
+			Multihash contentId,
+			MediaClaimLedger ledger,
+			MediaPendingWork? pendingWork
+		)
+		{
 			if(source == null)
 				throw new ArgumentNullException(nameof(source));
 			if(destination == null)
@@ -143,7 +163,8 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 				destination.Deposit(bits, contentId);
 				bool claimed = ledger.HasClaim(contentId);
-				if(!claimed)
+				bool pending = pendingWork != null && pendingWork.Protects(contentId);
+				if(!claimed && !pending)
 				{
 					destination.Destroy(contentId);
 					lock(_gate)
@@ -178,6 +199,29 @@ namespace BigRedProf.Data.Storage.Chronicles
 			MediaClaimLedger ledger
 		)
 		{
+			return ReconcileUnclaimedDestination(
+				destination,
+				contentId,
+				ledger,
+				null
+			);
+		}
+
+		/// <summary>
+		/// Reconciles destination copies after the final claim ends.
+		/// </summary>
+		/// <param name="destination">The destination Vault. Must not be null.</param>
+		/// <param name="contentId">The content identity. Must not be null.</param>
+		/// <param name="ledger">The claim ledger. Must not be null.</param>
+		/// <param name="pendingWork">Pending deposits that must not be cleaned up, or null.</param>
+		/// <returns>True when an unclaimed destination copy was removed.</returns>
+		public bool ReconcileUnclaimedDestination(
+			VaultStore destination,
+			Multihash contentId,
+			MediaClaimLedger ledger,
+			MediaPendingWork? pendingWork
+		)
+		{
 			if(destination == null)
 				throw new ArgumentNullException(nameof(destination));
 			if(contentId == null)
@@ -186,6 +230,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 				throw new ArgumentNullException(nameof(ledger));
 
 			if(ledger.HasClaim(contentId))
+				return false;
+
+			if(pendingWork != null && pendingWork.Protects(contentId))
 				return false;
 
 			if(!destination.Exists(contentId))

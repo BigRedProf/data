@@ -267,7 +267,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 					new MediaManagedCopy(
 						ChronicleC2TestHelpers.CopyOnlineId,
 						true,
-						"online"
+						"online",
+						vault
 					),
 					new MediaManagedCopy(
 						ChronicleC2TestHelpers.CopyOfflineId,
@@ -316,7 +317,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 							new MediaManagedCopy(
 								ChronicleC2TestHelpers.CopyOnlineId,
 								true,
-								"online"
+								"online",
+								vault
 							)
 						},
 						pending

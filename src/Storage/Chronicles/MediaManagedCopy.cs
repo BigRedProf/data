@@ -1,4 +1,5 @@
 using System;
+using VaultStore = BigRedProf.Data.Storage.Vault.Vault;
 
 namespace BigRedProf.Data.Storage.Chronicles
 {
@@ -9,7 +10,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 	{
 		#region constructors
 		/// <summary>
-		/// Creates a managed-copy record.
+		/// Creates a managed-copy record with no inspectable Vault.
 		/// </summary>
 		/// <param name="copyId">The copy identity. Must not be empty.</param>
 		/// <param name="isOnline">True when the copy can currently be inspected.</param>
@@ -18,6 +19,23 @@ namespace BigRedProf.Data.Storage.Chronicles
 			Guid copyId,
 			bool isOnline,
 			string location
+		)
+			: this(copyId, isOnline, location, null)
+		{
+		}
+
+		/// <summary>
+		/// Creates a managed-copy record.
+		/// </summary>
+		/// <param name="copyId">The copy identity. Must not be empty.</param>
+		/// <param name="isOnline">True when the copy can currently be inspected.</param>
+		/// <param name="location">A location label. Must not be null.</param>
+		/// <param name="vault">Optional Vault that can be inspected for verified removal.</param>
+		public MediaManagedCopy(
+			Guid copyId,
+			bool isOnline,
+			string location,
+			VaultStore? vault
 		)
 		{
 			if(copyId == Guid.Empty)
@@ -34,6 +52,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			CopyId = copyId;
 			IsOnline = isOnline;
 			Location = location;
+			Vault = vault;
 		}
 		#endregion
 
@@ -58,6 +77,14 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// A location label.
 		/// </summary>
 		public string Location
+		{
+			get;
+		}
+
+		/// <summary>
+		/// The inspectable Vault, or null when this copy cannot be verified.
+		/// </summary>
+		public VaultStore? Vault
 		{
 			get;
 		}

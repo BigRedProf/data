@@ -62,7 +62,7 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 					bookmarkB,
 					bookmarkD,
 					true,
-					OnlineCopies(),
+					OnlineCopies(vault),
 					pending
 				);
 				Assert.Single(report.Findings);
@@ -132,7 +132,7 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 					bookmarkB,
 					bookmarkD,
 					true,
-					OnlineCopies(),
+					OnlineCopies(vault),
 					pending
 				);
 				Assert.Single(report.Findings);
@@ -443,12 +443,18 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 		#region private methods
 		private static MediaManagedCopy[] OnlineCopies()
 		{
+			return OnlineCopies(null);
+		}
+
+		private static MediaManagedCopy[] OnlineCopies(VaultStore? vault)
+		{
 			return new MediaManagedCopy[]
 			{
 				new MediaManagedCopy(
 					ChronicleC2TestHelpers.CopyOnlineId,
 					true,
-					"online"
+					"online",
+					vault
 				)
 			};
 		}

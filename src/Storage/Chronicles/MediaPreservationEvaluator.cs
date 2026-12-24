@@ -138,7 +138,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			List<MediaManagedCopy> unresolved = new List<MediaManagedCopy>();
 			for(int i = 0; i < managedCopies.Count; ++i)
 			{
-				if(!managedCopies[i].IsOnline)
+				if(!managedCopies[i].IsOnline || managedCopies[i].Vault == null)
 					unresolved.Add(managedCopies[i]);
 			}
 
@@ -159,7 +159,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 					vault,
 					pendingWork,
 					destructionEvidenceFresh,
-					unresolved.Count > 0
+					false
 				);
 			}
 
@@ -180,10 +180,17 @@ namespace BigRedProf.Data.Storage.Chronicles
 					vault,
 					pendingWork,
 					destructionEvidenceFresh,
-					unresolved.Count > 0,
+					false,
 					"Destroy through D ended this resource claim before or at B."
 				);
 			}
+
+			InspectManagedCopies(
+				findings,
+				managedCopies,
+				unresolved,
+				pendingWork
+			);
 
 			bool completeRemoval = unresolved.Count == 0 && destructionEvidenceFresh;
 			if(completeRemoval)
@@ -247,6 +254,115 @@ namespace BigRedProf.Data.Storage.Chronicles
 		#endregion
 
 		#region private methods
+		private static void InspectManagedCopies(
+			List<MediaResourceFinding> findings,
+			IReadOnlyList<MediaManagedCopy> managedCopies,
+			List<MediaManagedCopy> unresolved,
+			MediaPendingWork? pendingWork
+		)
+		{
+			for(int findingIndex = 0; findingIndex < findings.Count; ++findingIndex)
+			{
+				MediaResourceFinding finding = findings[findingIndex];
+				if(!finding.HonorRemoval || finding.ContentId == null)
+					continue;
+
+				MediaContentDiagnosis copyDiagnosis = finding.Diagnosis;
+				for(int copyIndex = 0; copyIndex < managedCopies.Count; ++copyIndex)
+				{
+					MediaManagedCopy copy = managedCopies[copyIndex];
+					if(!copy.IsOnline || copy.Vault == null)
+					{
+						if(copyDiagnosis == MediaContentDiagnosis.IntentionallyDestroyed)
+							copyDiagnosis = MediaContentDiagnosis.UnresolvedCopy;
+						continue;
+					}
+
+					MediaContentDiagnosis inspected = InspectCopyVault(
+						copy.Vault,
+						finding.ContentId,
+						pendingWork
+					);
+					if(inspected == MediaContentDiagnosis.VaultUnavailable)
+					{
+						if(!ContainsCopy(unresolved, copy.CopyId))
+							unresolved.Add(copy);
+						copyDiagnosis = MediaContentDiagnosis.UnresolvedCopy;
+					}
+					else if(inspected == MediaContentDiagnosis.OutstandingRemovalObligation)
+					{
+						copyDiagnosis = MediaContentDiagnosis.OutstandingRemovalObligation;
+					}
+					else if(
+						inspected != MediaContentDiagnosis.IntentionallyDestroyed
+						&& copyDiagnosis == MediaContentDiagnosis.IntentionallyDestroyed
+					)
+					{
+						copyDiagnosis = inspected;
+					}
+				}
+
+				if(copyDiagnosis != finding.Diagnosis)
+				{
+					findings[findingIndex] = new MediaResourceFinding(
+						finding.ResourceId,
+						finding.ContentId,
+						copyDiagnosis,
+						finding.HonorRemoval,
+						finding.Detail
+					);
+				}
+			}
+		}
+
+		private static MediaContentDiagnosis InspectCopyVault(
+			VaultStore vault,
+			Multihash contentId,
+			MediaPendingWork? pendingWork
+		)
+		{
+			if(pendingWork != null && pendingWork.Protects(contentId))
+				return MediaContentDiagnosis.PendingDeposit;
+
+			try
+			{
+				if(!vault.Exists(contentId))
+					return MediaContentDiagnosis.IntentionallyDestroyed;
+
+				bool verified = vault.Verify(contentId);
+				if(!verified)
+					return MediaContentDiagnosis.Damaged;
+
+				return MediaContentDiagnosis.OutstandingRemovalObligation;
+			}
+			catch(VaultUnavailableException)
+			{
+				return MediaContentDiagnosis.VaultUnavailable;
+			}
+			catch(VaultIntegrityException)
+			{
+				return MediaContentDiagnosis.Damaged;
+			}
+			catch(VaultNotFoundException)
+			{
+				return MediaContentDiagnosis.IntentionallyDestroyed;
+			}
+		}
+
+		private static bool ContainsCopy(
+			List<MediaManagedCopy> copies,
+			Guid copyId
+		)
+		{
+			for(int i = 0; i < copies.Count; ++i)
+			{
+				if(copies[i].CopyId == copyId)
+					return true;
+			}
+
+			return false;
+		}
+
 		private static void AddClaimFinding(
 			List<MediaResourceFinding> findings,
 			HashSet<Guid> reportedResources,
