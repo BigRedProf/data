@@ -1,5 +1,6 @@
 ﻿using BigRedProf.Data.Core;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -189,6 +190,160 @@ namespace BigRedProf.Data.Test
 			TextTrail expectedTrail = new TextTrail("seg+1", "seg\\2", "seg3");
 			TextTrail actualTrail = TextTrail.FromStringRepresentation(str, '+');
 			Assert.Equal(expectedTrail.Segments, actualTrail.Segments);
+		}
+		#endregion
+
+		#region equality tests
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void Equals_ShouldReturnTrueForIndependentlyConstructedTrailsWithTheSameSegments()
+		{
+			TextTrail original = new TextTrail("game", "scoring");
+			TextTrail reconstructed = new TextTrail("game").Append("scoring");
+
+			Assert.True(original.Equals(reconstructed));
+			Assert.True(reconstructed.Equals(original));
+			Assert.True(original.Equals((object)reconstructed));
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void Equals_ShouldReturnTrueForIndependentlyConstructedSingleSegmentTrails()
+		{
+			TextTrail left = new TextTrail("game");
+			TextTrail right = new TextTrail("game");
+
+			Assert.True(left.Equals(right));
+			Assert.True(right.Equals(left));
+			Assert.Equal(left.GetHashCode(), right.GetHashCode());
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void Equals_ShouldReturnTrueAfterPackUnpackRoundTrip()
+		{
+			IPiedPiper piedPiper = new PiedPiper();
+			piedPiper.RegisterCorePackRats();
+
+			TextTrail original = new TextTrail("game", "scoring");
+			TextTrail reconstructed = new TextTrail("game").Append("scoring");
+			Code packedOriginal = piedPiper.PackModel(original, CoreSchema.TextTrail);
+			Code packedReconstructed = piedPiper.PackModel(reconstructed, CoreSchema.TextTrail);
+			TextTrail unpacked = piedPiper.UnpackModel<TextTrail>(packedOriginal, CoreSchema.TextTrail);
+
+			Assert.Equal(packedOriginal, packedReconstructed);
+			Assert.Equal(packedOriginal.ToByteArray(), packedReconstructed.ToByteArray());
+			Assert.True(original.Equals(unpacked));
+			Assert.Equal(
+				original.GetMultihash(MultihashAlgorithm.Sha256),
+				unpacked.GetMultihash(MultihashAlgorithm.Sha256)
+			);
+			Assert.Equal(
+				"bciqljmh4xwslot4f53thzef6haaqw2ytweiny4dlcofj66zejnqlm6y",
+				new TextTrail("one", "two", "three").GetMultihash(MultihashAlgorithm.Sha256).ToMultibaseString()
+			);
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void GetHashCode_ShouldReturnEqualHashCodesForEqualTrails()
+		{
+			TextTrail original = new TextTrail("game", "scoring");
+			TextTrail reconstructed = new TextTrail("game").Append("scoring");
+
+			Assert.Equal(original.GetHashCode(), reconstructed.GetHashCode());
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void HashSet_ShouldFindIndependentlyConstructedEqualTrail()
+		{
+			TextTrail original = new TextTrail("game", "scoring");
+			TextTrail reconstructed = new TextTrail("game").Append("scoring");
+			HashSet<TextTrail> keys = new HashSet<TextTrail> { original };
+
+			Assert.Contains(reconstructed, keys);
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void Dictionary_ShouldFindIndependentlyConstructedEqualTrail()
+		{
+			TextTrail original = new TextTrail("game", "scoring");
+			TextTrail reconstructed = new TextTrail("game").Append("scoring");
+			Dictionary<TextTrail, string> tokens = new Dictionary<TextTrail, string>();
+			tokens[original] = "game-scoring";
+
+			string token;
+			Assert.True(tokens.TryGetValue(reconstructed, out token));
+			Assert.Equal("game-scoring", token);
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void Tokenizer_ShouldFindIndependentlyConstructedEqualTrail()
+		{
+			TextTrail original = new TextTrail("game", "scoring");
+			TextTrail reconstructed = new TextTrail("game").Append("scoring");
+			Tokenizer<TextTrail> tokenizer = new Tokenizer<TextTrail>();
+			Code token = tokenizer.AllocateNextToken(original);
+
+			Assert.True(tokenizer.IsModelTokenized(reconstructed));
+			Assert.Equal(token, tokenizer.GetToken(reconstructed));
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void Equals_ShouldReturnFalseForNull()
+		{
+			TextTrail trail = new TextTrail("game", "scoring");
+
+			Assert.False(trail.Equals((TextTrail)null));
+			Assert.False(trail.Equals((object)null));
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void Equals_ShouldReturnFalseForDifferentType()
+		{
+			TextTrail trail = new TextTrail("game", "scoring");
+
+			Assert.False(trail.Equals("game/scoring"));
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void Equals_ShouldBeCaseSensitive()
+		{
+			TextTrail upper = new TextTrail("Game");
+			TextTrail lower = new TextTrail("game");
+
+			Assert.False(upper.Equals(lower));
+			Assert.False(lower.Equals(upper));
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void Equals_ShouldRespectSegmentOrder()
+		{
+			TextTrail forward = new TextTrail("a", "b");
+			TextTrail reversed = new TextTrail("b", "a");
+
+			Assert.False(forward.Equals(reversed));
+			Assert.False(reversed.Equals(forward));
+		}
+
+		[Fact]
+		[Trait("Region", "object methods")]
+		public void Equals_ShouldRespectSegmentBoundariesEvenWhenRenderedStringsMatch()
+		{
+			TextTrail left = new TextTrail("a/", "b");
+			TextTrail right = new TextTrail("a", "/b");
+
+			Assert.Equal("a///b", left.ToString());
+			Assert.Equal("a///b", right.ToString());
+			Assert.False(left.Equals(right));
+			Assert.False(right.Equals(left));
 		}
 		#endregion
 	}
