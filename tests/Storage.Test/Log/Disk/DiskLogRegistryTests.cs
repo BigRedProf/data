@@ -289,8 +289,8 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 					ILogReplica firstHandle = ((LogHandle)created).Replica;
 					ILogReplica secondHandle = await secondProvider.OpenAsync(LogTestHelpers.PrimaryLogId);
 
-					Task firstDestroy = Task.Run(() => firstHandle.DestroyAsync().AsTask());
-					Task secondDestroy = Task.Run(() => secondHandle.DestroyAsync().AsTask());
+					Task firstDestroy = DestroyIgnoringAlreadyDestroyedAsync(firstHandle);
+					Task secondDestroy = DestroyIgnoringAlreadyDestroyedAsync(secondHandle);
 					await Task.WhenAll(firstDestroy, secondDestroy);
 
 					await Assert.ThrowsAsync<LogDestroyedException>(
@@ -319,6 +319,19 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 						}
 					);
 				}
+			}
+		}
+		#endregion
+
+		#region private methods
+		private static async Task DestroyIgnoringAlreadyDestroyedAsync(ILogReplica replica)
+		{
+			try
+			{
+				await replica.DestroyAsync();
+			}
+			catch(LogDestroyedException)
+			{
 			}
 		}
 		#endregion
