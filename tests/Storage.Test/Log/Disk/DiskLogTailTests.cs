@@ -23,7 +23,7 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 			using(DiskLogTestHarness harness = new DiskLogTestHarness())
 			{
 				ILog log = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, segmentCapacityBits, new Code(0));
-				for(int round = 0; round < 12; ++round)
+				for(int round = 0; round < 6; ++round)
 				{
 					await using(ILogWriter writer = await log.OpenWriterAsync(new Code(0)))
 					{

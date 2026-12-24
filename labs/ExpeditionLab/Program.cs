@@ -13,7 +13,7 @@ namespace BigRedProf.Data.ExpeditionLab
 {
 	/// <summary>
 	/// Measures how Expedition costs grow with the length of the history.
-	/// Usage: lab publish|disk|read|open|booleans|large|handoff
+	/// Usage: lab publish|disk|read|quiet|tail|booleans|large|handoff|hostage|rollback
 	/// </summary>
 	internal static class Program
 	{
@@ -55,6 +55,9 @@ namespace BigRedProf.Data.ExpeditionLab
 					break;
 				case "rollback":
 					await RollbackAsync();
+					break;
+				case "quiet":
+					await QuietAsync();
 					break;
 				case "tail":
 					await TailAsync();
@@ -118,6 +121,31 @@ namespace BigRedProf.Data.ExpeditionLab
 				}
 				read.Stop();
 				Console.WriteLine($"read n={count,5} log={await log.GetCommittedBitLengthAsync() / 8192.0,6:F0} KB open={open.Elapsed.TotalMilliseconds,8:F1} ms tell-one-story={read.Elapsed.TotalMilliseconds,9:F1} ms");
+			}
+		}
+
+		private static async Task QuietAsync()
+		{
+			// What does it cost to read a Story with one scribble inside a busy Chronicle?
+			foreach(int n in new int[] { 1600, 3200, 6400 })
+			{
+				await using ILogReplica replica = await CreateReplicaAsync(false);
+				ILog log = new LogHandle(replica);
+				IPiedPiper piedPiper = CreatePiedPiper();
+				await using(Chronicle seed = await CreateChronicleAsync(log))
+					await PublishOneAsync(seed, QuietId, 10);
+				ChronicleHistory.EnsurePackRats(piedPiper);
+				await AppendRawAsync(log, piedPiper, n);
+				await using Chronicle chronicle = await Chronicle.OpenAsync(log, piedPiper);
+				Stopwatch stopwatch = Stopwatch.StartNew();
+				await using IStoryteller<Code> teller = await chronicle.GetStorytellerAsync<Code>(QuietId, CoreSchema.Code);
+				int count = 0;
+				while(await teller.HasScribbleForMeAsync())
+				{
+					await teller.TellAsync();
+					++count;
+				}
+				Console.WriteLine($"quiet: {count} scribble among {n,5} busy transactions = {stopwatch.Elapsed.TotalMilliseconds,7:F1} ms");
 			}
 		}
 

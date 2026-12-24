@@ -36,3 +36,6 @@ hostage: worst room event while a 1 MB video is recorded =     15.4 ms (20 publi
 hostage: worst room event while a 4 MB video is recorded =      0.4 ms (66 published)
 hostage: worst room event while a 8 MB video is recorded =      0.4 ms (125 published)
 rollback: 1088 single-bit manifest flips. detected=1088 opened-anyway=0 of-which-lost-acknowledged-bits=0
+quiet: 1 scribble among  1600 busy transactions =   210.6 ms
+quiet: 1 scribble among  3200 busy transactions =   260.9 ms
+quiet: 1 scribble among  6400 busy transactions =   489.7 ms
