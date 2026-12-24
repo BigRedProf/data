@@ -66,7 +66,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				await CharlieOutboxTestHelpers.PublishRequestAsync(source, fixtures.FirstThirteen[12]);
 				ChronicleBookmark bookmarkB = await source.GetTailBookmarkAsync();
 
-				MemoryLogProvider followerProvider = new MemoryLogProvider();
+				ControllableLogFaultHook followerFaultHook = new ControllableLogFaultHook();
+				MemoryLogProvider followerProvider = new MemoryLogProvider(followerFaultHook);
 				ILog followerLog = await ChronicleTestHelpers.CreateLogAsync(
 					followerProvider,
 					logId,
@@ -121,15 +122,17 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				);
 				Assert.Equal(beforeRequest13.LogBookmark, followerPrefix);
 
-				// Append request 14 on the source concurrently with resuming the follower.
+				// Pause the resumed copy at a known boundary -- after it has read
+				// request 13's tail from the source but strictly before it commits
+				// that tail to the follower -- so request 14 can be made to land on
+				// the source while the copy is genuinely paused mid-flight, not
+				// merely raced against a copy that already finished.
 				await using(ILogWriter resumedWriter = await followerReopened.OpenWriterAsync(
 					ChronicleTestHelpers.WriterTokenA()
 				))
 				{
-					Task<ChronicleBookmark> request14Publish = CharlieOutboxTestHelpers.PublishRequestAsync(
-						source,
-						fixtures.Fourteenth
-					);
+					followerFaultHook.ArmPause(LogFaultPoint.BeforeAppend);
+
 					Task<ChronicleCopyProgress> resumeCopy = ChronicleHistoryCopier.CopyAsync(
 						source,
 						resumedWriter,
@@ -137,7 +140,15 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 						bookmarkB
 					).AsTask();
 
-					await Task.WhenAll(request14Publish, resumeCopy);
+					await followerFaultHook.WaitUntilReachedAsync(LogFaultPoint.BeforeAppend);
+
+					ChronicleBookmark request14Bookmark = await CharlieOutboxTestHelpers.PublishRequestAsync(
+						source,
+						fixtures.Fourteenth
+					);
+					Assert.True(request14Bookmark.BitOffset > bookmarkB.BitOffset);
+
+					followerFaultHook.Release(LogFaultPoint.BeforeAppend);
 
 					ChronicleCopyProgress resumed = await resumeCopy;
 					Assert.Equal(1, resumed.TransactionsCopied);
