@@ -414,6 +414,108 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 		}
 		#endregion
 
+		#region catalog-less follow does not lose a transaction committed during a progress callback
+		[Fact]
+		public async Task FollowDoesNotLoseTransactionCommittedDuringOnProgressBeforeWaiting()
+		{
+			Guid logId = new Guid("c3c30000-0000-4000-8000-000000000045");
+			MemoryLogProvider sourceProvider = new MemoryLogProvider();
+			ILog sourceLog = await ChronicleTestHelpers.CreateLogAsync(sourceProvider, logId);
+			IPiedPiper piedPiper = ChronicleTestHelpers.CreatePiedPiper();
+
+			await using(Chronicle source = await Chronicle.CreateAsync(
+				sourceLog,
+				piedPiper,
+				ChronicleTestHelpers.EmptyToken(),
+				ChronicleConstants.DefaultMediaResourceHistoryToken,
+				ChronicleTestHelpers.GameAndCrowdDefinitions()
+			))
+			{
+				ChronicleBookmark genesisTail = await source.GetTailBookmarkAsync();
+
+				MemoryLogProvider destinationProvider = new MemoryLogProvider();
+				ILog destinationLog = await ChronicleTestHelpers.CreateLogAsync(
+					destinationProvider,
+					logId,
+					ChronicleTestHelpers.WriterTokenA()
+				);
+
+				await using(ILogWriter destinationWriter = await destinationLog.OpenWriterAsync(
+					ChronicleTestHelpers.WriterTokenA()
+				))
+				{
+					// Catch up to Genesis first; FollowAsync only ever copies new
+					// transactions past the destination's own current committed length.
+					await ChronicleHistoryCopier.CopyAsync(
+						source,
+						destinationWriter,
+						0,
+						genesisTail
+					);
+
+					TaskCompletionSource<ChronicleCopyProgress> secondProgress =
+						new TaskCompletionSource<ChronicleCopyProgress>(
+							TaskCreationOptions.RunContinuationsAsynchronously
+						);
+					int progressCount = 0;
+
+					using(CancellationTokenSource cts = new CancellationTokenSource())
+					{
+						Task followTask = ChronicleHistoryCopier.FollowAsync(
+							source,
+							destinationWriter,
+							genesisTail.BitOffset,
+							progress =>
+							{
+								progressCount++;
+								if(progressCount == 1)
+								{
+									// Commits a second transaction synchronously inside
+									// the first progress callback, before FollowAsync
+									// re-captures the raw tail it waits at next. A
+									// buggy implementation that captures that raw tail
+									// after this callback runs folds this already-
+									// committed, never-copied transaction into the wait
+									// position and then blocks forever, since the
+									// source never commits anything further.
+									PublishGameAsync(source, 7).GetAwaiter().GetResult();
+								}
+								else if(progressCount == 2)
+								{
+									secondProgress.TrySetResult(progress);
+								}
+							},
+							cts.Token
+						).AsTask();
+
+						Task firstPublish = PublishGameAsync(source, 42);
+						await firstPublish;
+
+						Task secondProgressOrTimeout = await Task.WhenAny(
+							secondProgress.Task,
+							followTask,
+							Task.Delay(TimeSpan.FromSeconds(15))
+						);
+						if(secondProgressOrTimeout == followTask && followTask.IsFaulted)
+							await followTask;
+						Assert.Same(secondProgress.Task, secondProgressOrTimeout);
+
+						ChronicleCopyProgress observed = await secondProgress.Task;
+						Assert.Equal(1, observed.TransactionsCopied);
+
+						cts.Cancel();
+						Task followOrTimeout = await Task.WhenAny(
+							followTask,
+							Task.Delay(TimeSpan.FromSeconds(15))
+						);
+						Assert.Same(followTask, followOrTimeout);
+						await Assert.ThrowsAnyAsync<OperationCanceledException>(() => followTask);
+					}
+				}
+			}
+		}
+		#endregion
+
 		#region upToBookmark validation
 		[Fact]
 		public async Task CopyAsyncRejectsOutOfContractUpToBookmarks()

@@ -135,6 +135,16 @@ namespace BigRedProf.Data.Storage.Chronicles
 			while(true)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
+
+				// Captured before the copy pass (and before onProgress) so a
+				// transaction that commits during either of those is never folded
+				// into the position we wait at without having been copied. Such a
+				// transaction is still live for the *next* pass's CopyAsync, since
+				// that reads the source directly rather than from this snapshot.
+				long rawTailBitOffset = await source.Log.GetCommittedBitLengthAsync(
+					cancellationToken
+				).ConfigureAwait(false);
+
 				ChronicleCopyProgress progress = await CopyAsync(
 					source,
 					destinationWriter,
@@ -152,9 +162,6 @@ namespace BigRedProf.Data.Storage.Chronicles
 				// transaction boundary. Waiting there would see that partial tail
 				// as "new content" every pass and spin without blocking, so wait
 				// beyond the raw tail actually observed instead.
-				long rawTailBitOffset = await source.Log.GetCommittedBitLengthAsync(
-					cancellationToken
-				).ConfigureAwait(false);
 				if(rawTailBitOffset < bitOffset)
 					rawTailBitOffset = bitOffset;
 
