@@ -76,6 +76,19 @@ namespace BigRedProf.Data.Storage.Chronicles
 					_chronicle.PiedPiper,
 					cancellationToken
 				).ConfigureAwait(false);
+			await ValidateCheckpointAsync(
+				expectedPrior,
+				replay,
+				"projection checkpoint",
+				cancellationToken
+			).ConfigureAwait(false);
+			await ValidateCheckpointAsync(
+				targetBookmark,
+				replay,
+				"projection target",
+				cancellationToken
+			).ConfigureAwait(false);
+
 			for(int i = 0; i < replay.Transactions.Count; ++i)
 			{
 				long startOffset = 0;
@@ -137,6 +150,58 @@ namespace BigRedProf.Data.Storage.Chronicles
 				_hook.AfterCommit();
 
 			return lastApplied;
+		}
+		#endregion
+
+		#region private methods
+		private async ValueTask ValidateCheckpointAsync(
+			ChronicleBookmark? bookmark,
+			ChronicleHistory.ChronicleReplayResult replay,
+			string role,
+			CancellationToken cancellationToken
+		)
+		{
+			if(bookmark == null)
+				return;
+
+			if(bookmark.ChronicleLogId != _chronicle.ChronicleLogId)
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"The " + role + " belongs to a different Chronicle history."
+				);
+			}
+
+			if(bookmark.BitOffset != 0 && !IsTransactionBoundary(replay, bookmark.BitOffset))
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"The " + role + " does not identify a complete transaction boundary."
+				);
+			}
+
+			LogBookmark actual = await _chronicle.Log.Integrity.GetBookmarkAsync(
+				bookmark.BitOffset,
+				cancellationToken
+			).ConfigureAwait(false);
+			if(!actual.Equals(bookmark.LogBookmark))
+			{
+				throw new ChronicleInvalidBookmarkException(
+					"The " + role + " checksum does not match this Chronicle prefix."
+				);
+			}
+		}
+
+		private static bool IsTransactionBoundary(
+			ChronicleHistory.ChronicleReplayResult replay,
+			long bitOffset
+		)
+		{
+			for(int i = 0; i < replay.EndOffsets.Count; ++i)
+			{
+				if(replay.EndOffsets[i] == bitOffset)
+					return true;
+			}
+
+			return false;
 		}
 		#endregion
 	}

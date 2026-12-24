@@ -143,6 +143,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			}
 
 			List<MediaResourceFinding> findings = new List<MediaResourceFinding>();
+			HashSet<Guid> reportedResources = new HashSet<Guid>();
 			IReadOnlyList<MediaResourceState> resourcesAtB = atB.GetResources();
 			for(int i = 0; i < resourcesAtB.Count; ++i)
 			{
@@ -150,78 +151,37 @@ namespace BigRedProf.Data.Storage.Chronicles
 				if(!historical.HasRetentionClaim || historical.ContentId == null)
 					continue;
 
-				MediaResourceState? current;
-				atD.TryGetResource(historical.ResourceId, out current);
-				bool destroyedLater = current != null && current.Phase == MediaResourcePhase.Destroyed;
-				bool stillClaimed = atD.HasClaim(historical.ContentId);
-
-				if(!destructionEvidenceFresh)
-				{
-					findings.Add(
-						new MediaResourceFinding(
-							historical.ResourceId,
-							historical.ContentId,
-							MediaContentDiagnosis.StaleOrUnknownDestructionEvidence,
-							destroyedLater,
-							"Destruction evidence is stale or unknown."
-						)
-					);
-					continue;
-				}
-
-				if(destroyedLater && !stillClaimed)
-				{
-					MediaContentDiagnosis removalDiagnosis = DiagnoseUnclaimed(
-						vault,
-						historical.ContentId,
-						historical.BitLength,
-						pendingWork,
-						unresolved.Count > 0
-					);
-					findings.Add(
-						new MediaResourceFinding(
-							historical.ResourceId,
-							historical.ContentId,
-							removalDiagnosis,
-							true,
-							"Later Destroy through D ends this resource claim."
-						)
-					);
-					continue;
-				}
-
-				if(destroyedLater && stillClaimed)
-				{
-					MediaContentDiagnosis remaining = DiagnoseRequired(
-						vault,
-						historical.ContentId,
-						historical.BitLength
-					);
-					findings.Add(
-						new MediaResourceFinding(
-							historical.ResourceId,
-							historical.ContentId,
-							remaining,
-							true,
-							"This resource was destroyed, but another resource still claims the Code."
-						)
-					);
-					continue;
-				}
-
-				MediaContentDiagnosis required = DiagnoseRequired(
+				AddClaimFinding(
+					findings,
+					reportedResources,
+					historical,
+					atD,
 					vault,
-					historical.ContentId,
-					historical.BitLength
+					pendingWork,
+					destructionEvidenceFresh,
+					unresolved.Count > 0
 				);
-				findings.Add(
-					new MediaResourceFinding(
-						historical.ResourceId,
-						historical.ContentId,
-						required,
-						false,
-						"The resource still holds a retention claim."
-					)
+			}
+
+			IReadOnlyList<MediaResourceState> resourcesAtD = atD.GetResources();
+			for(int i = 0; i < resourcesAtD.Count; ++i)
+			{
+				MediaResourceState destroyed = resourcesAtD[i];
+				if(destroyed.Phase != MediaResourcePhase.Destroyed || destroyed.ContentId == null)
+					continue;
+				if(reportedResources.Contains(destroyed.ResourceId))
+					continue;
+
+				AddDestroyedFinding(
+					findings,
+					reportedResources,
+					destroyed,
+					atD,
+					vault,
+					pendingWork,
+					destructionEvidenceFresh,
+					unresolved.Count > 0,
+					"Destroy through D ended this resource claim before or at B."
 				);
 			}
 
@@ -287,6 +247,129 @@ namespace BigRedProf.Data.Storage.Chronicles
 		#endregion
 
 		#region private methods
+		private static void AddClaimFinding(
+			List<MediaResourceFinding> findings,
+			HashSet<Guid> reportedResources,
+			MediaResourceState historical,
+			MediaClaimLedger atD,
+			VaultStore vault,
+			MediaPendingWork? pendingWork,
+			bool destructionEvidenceFresh,
+			bool unresolvedCopy
+		)
+		{
+			MediaResourceState? current;
+			atD.TryGetResource(historical.ResourceId, out current);
+			bool destroyedLater = current != null && current.Phase == MediaResourcePhase.Destroyed;
+			if(!destructionEvidenceFresh)
+			{
+				findings.Add(
+					new MediaResourceFinding(
+						historical.ResourceId,
+						historical.ContentId,
+						MediaContentDiagnosis.StaleOrUnknownDestructionEvidence,
+						destroyedLater,
+						"Destruction evidence is stale or unknown."
+					)
+				);
+				reportedResources.Add(historical.ResourceId);
+				return;
+			}
+
+			if(destroyedLater)
+			{
+				AddDestroyedFinding(
+					findings,
+					reportedResources,
+					historical,
+					atD,
+					vault,
+					pendingWork,
+					destructionEvidenceFresh,
+					unresolvedCopy,
+					"Later Destroy through D ends this resource claim."
+				);
+				return;
+			}
+
+			MediaContentDiagnosis required = DiagnoseRequired(
+				vault,
+				historical.ContentId!,
+				historical.BitLength
+			);
+			findings.Add(
+				new MediaResourceFinding(
+					historical.ResourceId,
+					historical.ContentId,
+					required,
+					false,
+					"The resource still holds a retention claim."
+				)
+			);
+			reportedResources.Add(historical.ResourceId);
+		}
+
+		private static void AddDestroyedFinding(
+			List<MediaResourceFinding> findings,
+			HashSet<Guid> reportedResources,
+			MediaResourceState resource,
+			MediaClaimLedger atD,
+			VaultStore vault,
+			MediaPendingWork? pendingWork,
+			bool destructionEvidenceFresh,
+			bool unresolvedCopy,
+			string detail
+		)
+		{
+			if(!destructionEvidenceFresh)
+			{
+				findings.Add(
+					new MediaResourceFinding(
+						resource.ResourceId,
+						resource.ContentId,
+						MediaContentDiagnosis.StaleOrUnknownDestructionEvidence,
+						true,
+						"Destruction evidence is stale or unknown."
+					)
+				);
+				reportedResources.Add(resource.ResourceId);
+				return;
+			}
+
+			bool stillClaimed = resource.ContentId != null && atD.HasClaim(resource.ContentId);
+			MediaContentDiagnosis diagnosis;
+			if(stillClaimed)
+			{
+				diagnosis = DiagnoseRequired(
+					vault,
+					resource.ContentId!,
+					resource.BitLength
+				);
+				detail = "This resource was destroyed, but another resource still claims the Code.";
+			}
+			else
+			{
+				diagnosis = DiagnoseUnclaimed(
+					vault,
+					resource.ContentId!,
+					resource.BitLength,
+					pendingWork,
+					unresolvedCopy
+				);
+			}
+
+			findings.Add(
+				new MediaResourceFinding(
+					resource.ResourceId,
+					resource.ContentId,
+					diagnosis,
+					true,
+					detail
+				)
+			);
+			reportedResources.Add(resource.ResourceId);
+		}
+
 		private static void ValidateBookmarkIdentity(
 			Chronicle chronicle,
 			ChronicleBookmark bookmark,
