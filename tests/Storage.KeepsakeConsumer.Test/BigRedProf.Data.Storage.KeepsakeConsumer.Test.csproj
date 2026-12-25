@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!--
+	Deliberately NOT in src/Data.sln and NOT using this repository's central
+	package management: this project plays the part of an EXTERNAL consumer
+	(what Digihouse is to this repository, per BigRedProf/digihouse#695 and
+	BigRedProf/data#152), so it restores BigRedProf.Data.Storage and
+	BigRedProf.Data.Core as ordinary PackageReferences from a local-only feed
+	(see NuGet.Config beside this file and script/keepsake-wave1-proof.ps1),
+	never a ProjectReference into this solution. Every version is pinned here
+	explicitly, including ones Directory.Packages.props would otherwise manage,
+	because an external consumer has no Directory.Packages.props of ours to
+	inherit from.
+	-->
+
+	<PropertyGroup>
+		<TargetFramework>net8.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+
+		<!--
+		Set by script/keepsake-wave1-proof.ps1 to the exact version it just packed
+		Core and Storage as, so restore cannot drift onto an older cached copy.
+		-->
+		<KeepsakeLocalFeedVersion Condition="'$(KeepsakeLocalFeedVersion)' == ''">0.0.0-unset</KeepsakeLocalFeedVersion>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="BigRedProf.Data.Storage" Version="$(KeepsakeLocalFeedVersion)" />
+		<PackageReference Include="BigRedProf.Data.Core" Version="$(KeepsakeLocalFeedVersion)" />
+
+		<!--
+		Directory.Build.props (inherited by directory nesting, not by src/Data.sln membership)
+		already adds a version-less MinVer reference for every project in this repository. With
+		CPM off here, that reference has no version to resolve, so it is pinned with Update
+		rather than a second Include (which would just warn about the duplicate).
+		-->
+		<PackageReference Update="MinVer" Version="7.0.0" PrivateAssets="All" />
+		<PackageReference Include="coverlet.collector" Version="6.0.2">
+			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+			<PrivateAssets>all</PrivateAssets>
+		</PackageReference>
+		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+		<PackageReference Include="xunit" Version="2.9.3" />
+		<PackageReference Include="xunit.runner.visualstudio" Version="3.0.1">
+			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+			<PrivateAssets>all</PrivateAssets>
+		</PackageReference>
+	</ItemGroup>
+
+	<ItemGroup>
+		<Using Include="Xunit" />
+	</ItemGroup>
+
+</Project>
