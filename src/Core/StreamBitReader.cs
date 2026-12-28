@@ -31,6 +31,7 @@ namespace BigRedProf.Data.Core
 		#region fields
 		private readonly Stream _stream;
 		private readonly bool _leaveOpen;
+		private readonly long? _bitLength;
 		private byte _currentByte;
 		private int _offsetIntoCurrentByte;
 		#endregion
@@ -56,6 +57,15 @@ namespace BigRedProf.Data.Core
 			_leaveOpen = leaveOpen;
 			_currentByte = 0;
 			_offsetIntoCurrentByte = 0;
+		}
+
+		/// <summary>
+		/// Wraps packed bytes whose logical bit length is known independently of the byte stream.
+		/// </summary>
+		internal StreamBitReader(Stream stream, long bitLength)
+			: this(stream)
+		{
+			_bitLength = bitLength;
 		}
 		#endregion
 
@@ -96,6 +106,7 @@ namespace BigRedProf.Data.Core
 			if (bitCount == 0)
 				return new Code(0);
 
+			EnsureBitsAvailable(bitCount);
 			Code code = null!;
 			RunIo(
 				delegate()
@@ -126,6 +137,7 @@ namespace BigRedProf.Data.Core
 				return;
 
 			int skipped = 8 - _offsetIntoCurrentByte;
+			EnsureBitsAvailable(skipped);
 			_offsetIntoCurrentByte = 0;
 			AdvancePosition(skipped);
 		}
@@ -150,6 +162,16 @@ namespace BigRedProf.Data.Core
 		#endregion
 
 		#region private methods
+		private void EnsureBitsAvailable(int bitCount)
+		{
+			if (!_bitLength.HasValue || bitCount <= _bitLength.Value - Position)
+				return;
+
+			EndOfStreamException exception = new EndOfStreamException();
+			Fault(exception);
+			throw exception;
+		}
+
 		private void ReadNextByte()
 		{
 			int result = _stream.ReadByte();
