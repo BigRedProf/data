@@ -272,6 +272,108 @@ namespace BigRedProf.Data.Test
 
 		[Fact]
 		[Trait("Region", "methods")]
+		public void UnpackModel_Generic_ShouldThrowEndOfStreamExceptionWhenReadingPaddingPastCodeLength()
+		{
+			PiedPiper piedPiper = new PiedPiper();
+			const string schemaId = "6c6f1d28-1111-4444-8888-000000000001";
+			piedPiper.RegisterPackRat<Code>(new SequenceReadingPackRat(piedPiper, 13, false, 1), schemaId);
+			Code code = new Code("1011001010111");
+
+			Assert.Throws<EndOfStreamException>(
+				() =>
+				{
+					piedPiper.UnpackModel<Code>(code, schemaId);
+				}
+			);
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
+		public void UnpackModel_WeaklyTyped_ShouldThrowEndOfStreamExceptionWhenReadingPaddingPastCodeLength()
+		{
+			PiedPiper piedPiper = new PiedPiper();
+			const string schemaId = "6c6f1d28-1111-4444-8888-000000000002";
+			piedPiper.RegisterPackRat<Code>(new SequenceReadingPackRat(piedPiper, 13, false, 1), schemaId);
+			Code code = new Code("1011001010111");
+
+			Assert.Throws<EndOfStreamException>(
+				() =>
+				{
+					piedPiper.UnpackModel(code, schemaId);
+				}
+			);
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
+		public void UnpackModel_Generic_ShouldThrowEndOfStreamExceptionWhenSingleReadExceedsCodeLength()
+		{
+			PiedPiper piedPiper = new PiedPiper();
+			const string schemaId = "6c6f1d28-1111-4444-8888-000000000003";
+			piedPiper.RegisterPackRat<Code>(new SequenceReadingPackRat(piedPiper, 14, false, 0), schemaId);
+			Code code = new Code("1011001010111");
+
+			Assert.Throws<EndOfStreamException>(
+				() =>
+				{
+					piedPiper.UnpackModel<Code>(code, schemaId);
+				}
+			);
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
+		public void UnpackModel_WeaklyTyped_ShouldThrowEndOfStreamExceptionWhenSingleReadExceedsCodeLength()
+		{
+			PiedPiper piedPiper = new PiedPiper();
+			const string schemaId = "6c6f1d28-1111-4444-8888-000000000004";
+			piedPiper.RegisterPackRat<Code>(new SequenceReadingPackRat(piedPiper, 14, false, 0), schemaId);
+			Code code = new Code("1011001010111");
+
+			Assert.Throws<EndOfStreamException>(
+				() =>
+				{
+					piedPiper.UnpackModel(code, schemaId);
+				}
+			);
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
+		public void UnpackModel_Generic_ShouldThrowEndOfStreamExceptionWhenAligningPastCodeLength()
+		{
+			PiedPiper piedPiper = new PiedPiper();
+			const string schemaId = "6c6f1d28-1111-4444-8888-000000000005";
+			piedPiper.RegisterPackRat<Code>(new SequenceReadingPackRat(piedPiper, 13, true, 0), schemaId);
+			Code code = new Code("1011001010111");
+
+			Assert.Throws<EndOfStreamException>(
+				() =>
+				{
+					piedPiper.UnpackModel<Code>(code, schemaId);
+				}
+			);
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
+		public void UnpackModel_WeaklyTyped_ShouldThrowEndOfStreamExceptionWhenAligningPastCodeLength()
+		{
+			PiedPiper piedPiper = new PiedPiper();
+			const string schemaId = "6c6f1d28-1111-4444-8888-000000000006";
+			piedPiper.RegisterPackRat<Code>(new SequenceReadingPackRat(piedPiper, 13, true, 0), schemaId);
+			Code code = new Code("1011001010111");
+
+			Assert.Throws<EndOfStreamException>(
+				() =>
+				{
+					piedPiper.UnpackModel(code, schemaId);
+				}
+			);
+		}
+
+		[Fact]
+		[Trait("Region", "methods")]
 		public void PackNullableModel_ShouldThrowWhenBitStreamIsNull()
 		{
 			IPiedPiper piedPiper = new PiedPiper();
@@ -732,6 +834,51 @@ namespace BigRedProf.Data.Test
 		private static TempDir CreatePiedPiperTempDir()
 		{
 			return new TempDir(Path.Combine(Path.GetTempPath(), "UnitTests.PiedPiper"));
+		}
+		#endregion
+
+		#region private types
+		private sealed class SequenceReadingPackRat : PackRat<Code>
+		{
+			#region fields
+			private readonly int _firstBitCount;
+			private readonly bool _alignAfterFirst;
+			private readonly int _secondBitCount;
+			#endregion
+
+			#region constructors
+			public SequenceReadingPackRat(
+				IPiedPiper piedPiper,
+				int firstBitCount,
+				bool alignAfterFirst,
+				int secondBitCount
+			)
+				: base(piedPiper)
+			{
+				_firstBitCount = firstBitCount;
+				_alignAfterFirst = alignAfterFirst;
+				_secondBitCount = secondBitCount;
+			}
+			#endregion
+
+			#region PackRat methods
+			public override void PackModel(BitStream stream, Code model)
+			{
+				stream.WriteBits(model);
+			}
+
+			public override Code UnpackModel(BitStream stream)
+			{
+				Code first = stream.ReadBits(_firstBitCount);
+				if (_alignAfterFirst)
+					stream.AlignToNextByteBoundary();
+
+				if (_secondBitCount > 0)
+					stream.ReadBits(_secondBitCount);
+
+				return first;
+			}
+			#endregion
 		}
 		#endregion
 	}
