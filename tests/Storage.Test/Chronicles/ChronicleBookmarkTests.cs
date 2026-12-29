@@ -37,10 +37,10 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 
 				long tail = genesisLength;
 				ChronicleDraft draft = chronicle.CreateDraft();
-				draft.GetDraftScribe<bool>(
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				await Assert.ThrowsAsync<ChronicleInvalidBookmarkException>(
 					async () =>
 					{
@@ -82,10 +82,10 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 
 				long tail = await log.GetCommittedBitLengthAsync();
 				ChronicleDraft draft = chronicle.CreateDraft();
-				draft.GetDraftScribe<bool>(
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				await Assert.ThrowsAsync<ChronicleInvalidBookmarkException>(
 					async () =>
 					{

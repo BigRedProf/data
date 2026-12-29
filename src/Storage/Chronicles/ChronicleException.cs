@@ -349,6 +349,34 @@ namespace BigRedProf.Data.Storage.Chronicles
 	}
 
 	/// <summary>
+	/// A caller's schema disagrees with the one recorded in the Story's definition.
+	/// Experimental. No API stability promise before v1 freeze.
+	/// </summary>
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleSchemaMismatchException : ChronicleException
+	{
+		#region constructors
+		/// <summary>
+		/// Creates a schema-mismatch outcome.
+		/// </summary>
+		/// <param name="storyId">The Story identifier. Must not be null.</param>
+		/// <param name="agreedSchemaId">The schema the history recorded.</param>
+		/// <param name="suppliedSchemaId">The schema the caller supplied.</param>
+		public ChronicleSchemaMismatchException(
+			TextTrail storyId,
+			Guid agreedSchemaId,
+			Guid suppliedSchemaId
+		)
+			: base(
+				"The Story '" + storyId + "' is written in schema " + agreedSchemaId
+				+ ", not " + suppliedSchemaId + "."
+			)
+		{
+		}
+		#endregion
+	}
+
+	/// <summary>
 	/// Committed Chronicle bits could not be interpreted as legal history.
 	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>

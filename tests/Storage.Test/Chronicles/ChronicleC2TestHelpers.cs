@@ -49,11 +49,23 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 		{
 			return new ChronicleStoryDefinition[]
 			{
-				new ChronicleStoryDefinition(ChronicleTestHelpers.GameId, ChronicleTestHelpers.GameToken),
-				new ChronicleStoryDefinition(ChronicleTestHelpers.CrowdId, ChronicleTestHelpers.CrowdToken),
-				new ChronicleStoryDefinition(UsersId, UsersToken),
-				new ChronicleStoryDefinition(RoomsId, RoomsToken),
-				new ChronicleStoryDefinition(RequestsId, RequestsToken)
+				new ChronicleStoryDefinition(
+					ChronicleTestHelpers.GameId,
+					ChronicleTestHelpers.GameToken,
+					new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
+				),
+				new ChronicleStoryDefinition(
+					ChronicleTestHelpers.CrowdId,
+					ChronicleTestHelpers.CrowdToken,
+					new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
+				),
+				new ChronicleStoryDefinition(UsersId, UsersToken, new Guid(UserSchemaId)),
+				new ChronicleStoryDefinition(RoomsId, RoomsToken, new Guid(UserSchemaId)),
+				new ChronicleStoryDefinition(
+					RequestsId,
+					RequestsToken,
+					new Guid(ChronicleConstants.RequestEnvelopeSchemaId)
+				)
 			};
 		}
 

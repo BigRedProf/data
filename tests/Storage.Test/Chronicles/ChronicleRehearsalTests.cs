@@ -559,10 +559,10 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				);
 
 				ChronicleDraft draft = chronicle.CreateDraft();
-				draft.GetDraftScribe<bool>(
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				await Assert.ThrowsAsync<LogStaleSessionException>(
 					async () =>
 					{

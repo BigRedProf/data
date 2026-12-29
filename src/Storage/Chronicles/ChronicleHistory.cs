@@ -221,7 +221,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 					try
 					{
-						tokens.DefineToken(definition.Token, definition.StoryId);
+						tokens.DefineToken(definition.Token, definition.StoryId, definition.SchemaId);
 					}
 					catch(ChronicleTokenConflictException exception)
 					{

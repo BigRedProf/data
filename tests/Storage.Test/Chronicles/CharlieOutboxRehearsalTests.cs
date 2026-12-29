@@ -528,7 +528,9 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			List<ChronicleStoryDefinition> definitions = new List<ChronicleStoryDefinition>(
 				ChronicleC2TestHelpers.RehearsalDefinitions()
 			);
-			definitions.Add(new ChronicleStoryDefinition(OutboxId, new Code("00001001")));
+			definitions.Add(
+				new ChronicleStoryDefinition(OutboxId, new Code("00001001"), new Guid(OutboxSchemaId))
+			);
 			return definitions.ToArray();
 		}
 

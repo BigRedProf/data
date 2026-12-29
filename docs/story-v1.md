@@ -66,7 +66,7 @@ public interface IStoryteller<T> : IAsyncDisposable
 }
 ```
 
-Resolve the schema with [IPiedPiper.GetPackRat&lt;T&gt;](../src/Core/IPiedPiper.cs) when opening either handle. Fail if unavailable or incompatible with `T`. Two valid schemas can assign different meanings and boundaries to identical bits. The Story cannot detect every disagreement. Preserve the agreed schema, version and required decoder context alongside the history. A change that breaks interpretation requires an explicit migration or an agreed versioned encoding.
+Resolve the schema with [IPiedPiper.GetPackRat&lt;T&gt;](../src/Core/IPiedPiper.cs) when opening either handle. Fail if unavailable or incompatible with `T`. Two valid schemas can assign different meanings and boundaries to identical bits. The Story cannot detect every disagreement. Preserve the agreed schema, version and required decoder context alongside the history. A change that breaks interpretation requires an explicit migration or an agreed versioned encoding. A standalone Story keeps this external-agreement model and stores no schema identifier of its own; a [Chronicle constituent Story](chronicle-v1.md#story-identifiers-and-tokens) is the one place that records a mandatory schema identifier in its definition.
 
 ### Ownership and Log integration
 
