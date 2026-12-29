@@ -379,6 +379,14 @@ A disk provider might batch framed writes and recover a contiguous committed end
 
 A memory implementation is useful for exercising the API and the reference model. A durable provider needs separate evidence. Choosing a production provider, file layout, database, buffer sizes and group commit policy remains open.
 
+### Disk format
+
+The disk provider's on-disk encoding is versioned independently of the integrity scheme in §5; bumping it never changes `LogDefinition.IntegrityVersion`. **Disk format 2** replaces disk format 1 with two changes, and a log written under format 1 is refused with a clear error rather than misread, since the manifest carries the format version and that check runs before anything else is trusted.
+
+- **Sealed metadata records.** Each stored metadata record — the definition, the manifest and a segment's digest evidence — now appends a SHA-256 digest of the record bytes that precede it, checked on every read before the record's fields are trusted. Format 1 stored these records unprotected: a single flipped bit could silently reopen a log believing it had committed nothing, which then risked a subsequent write overwriting acknowledged history. Under format 2 that same damage is a `LogCorruptStorageException` on reopen instead.
+- **Write-once tail.** Format 1 rewrote an open segment's entire committed content on every append, so the cost of a small append grew with the open segment. Format 2 writes each append's bits once, at their final position, and never rewrites a committed byte afterward. A segment is divided into fixed-size blocks (4 KiB); a block that fills, or that reaches its segment's boundary, becomes *finished* and is written to the segment file. The bits of the still-open, unfinished block are instead carried directly in the manifest, which is replaced atomically on every commit as before. Recovery validates that the carried tail's length exactly accounts for the gap between the manifest's committed length and the finished bits the segment files hold.
+
+Both changes compose: the manifest's tail travels inside the same sealed, checksummed record as the committed length and writer token, so a torn or bit-flipped manifest is caught the same way whether or not a tail is present.
 
 <a id="conformance"></a>
 
