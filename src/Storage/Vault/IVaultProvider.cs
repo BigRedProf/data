@@ -1,10 +1,12 @@
 using BigRedProf.Data.Core;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Vault
 {
 	/// <summary>
 	/// Provider operations for a content-addressed Vault of immutable Codes.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
 	/// <remarks>
 	/// The caller owns both streams. Deposit consumes <paramref name="source"/> from
@@ -14,7 +16,8 @@ namespace BigRedProf.Data.Storage.Vault
 	/// BitStream has no remaining-length member, so the caller delimits a finite
 	/// source by supplying the exact bit length. See docs/vault-v1.md §6.
 	/// </remarks>
-	internal interface IVaultProvider
+	[Experimental("BRPSTORAGE001")]
+	public interface IVaultProvider
 	{
 		#region methods
 		/// <summary>

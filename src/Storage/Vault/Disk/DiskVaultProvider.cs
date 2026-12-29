@@ -3,6 +3,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Vault
 {
@@ -10,6 +11,7 @@ namespace BigRedProf.Data.Storage.Vault
 	/// Durable disk Vault provider. A Code is either absent or present in full.
 	/// Staging files are private. Publication is an atomic directory rename after
 	/// data and bit-length metadata have been flushed to disk.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
 	/// <remarks>
 	/// Failure model: this provider survives process crash and reopen of the same
@@ -29,7 +31,8 @@ namespace BigRedProf.Data.Storage.Vault
 	/// and same-volume directory rename. Directory fsync is not portable on
 	/// netstandard2.1 and is not attempted.
 	/// </remarks>
-	internal sealed class DiskVaultProvider : IVaultProvider
+	[Experimental("BRPSTORAGE001")]
+	public sealed class DiskVaultProvider : IVaultProvider
 	{
 		#region fields
 		private readonly string _rootDirectory;
@@ -48,7 +51,7 @@ namespace BigRedProf.Data.Storage.Vault
 		{
 		}
 
-		public DiskVaultProvider(string rootDirectory, IVaultFaultHook? faultHook)
+		internal DiskVaultProvider(string rootDirectory, IVaultFaultHook? faultHook)
 		{
 			if (rootDirectory == null)
 				throw new ArgumentNullException(nameof(rootDirectory));
@@ -469,7 +472,7 @@ namespace BigRedProf.Data.Storage.Vault
 		/// Mark the provider unavailable so tests can distinguish outage from emptiness.
 		/// </summary>
 		/// <param name="unavailable">True to fault every subsequent operation.</param>
-		public void SetUnavailable(bool unavailable)
+		internal void SetUnavailable(bool unavailable)
 		{
 			lock (_unavailableSync)
 			{
@@ -483,7 +486,7 @@ namespace BigRedProf.Data.Storage.Vault
 		/// <param name="id">The existing identity.</param>
 		/// <param name="packedBytes">Replacement packed bytes.</param>
 		/// <param name="bitLength">Replacement bit length.</param>
-		public void ReplaceStoredContent(Multihash id, byte[] packedBytes, long bitLength)
+		internal void ReplaceStoredContent(Multihash id, byte[] packedBytes, long bitLength)
 		{
 			VaultVerifier.EnsureSupportedIdentity(id);
 			if (packedBytes == null)
@@ -518,7 +521,7 @@ namespace BigRedProf.Data.Storage.Vault
 		/// Reclaim abandoned staging directories and finish pending removals.
 		/// Active deposits keep their staging names and are left untouched.
 		/// </summary>
-		public void CleanupAbandoned()
+		internal void CleanupAbandoned()
 		{
 			ThrowIfUnavailable();
 			EnsureStorageAccessible();
@@ -531,7 +534,7 @@ namespace BigRedProf.Data.Storage.Vault
 		/// </summary>
 		/// <param name="id">The identity.</param>
 		/// <returns>True when removal is pending.</returns>
-		public bool HasPendingRemoval(Multihash id)
+		internal bool HasPendingRemoval(Multihash id)
 		{
 			VaultVerifier.EnsureSupportedIdentity(id);
 			return PendingRemovalExists(DiskVaultLayout.ToDigestHex(id));
@@ -542,7 +545,7 @@ namespace BigRedProf.Data.Storage.Vault
 		/// </summary>
 		/// <param name="id">The identity.</param>
 		/// <returns>True when committed files remain on disk.</returns>
-		public bool HasCommittedDirectory(Multihash id)
+		internal bool HasCommittedDirectory(Multihash id)
 		{
 			VaultVerifier.EnsureSupportedIdentity(id);
 			return DiskVaultLayout.DirectoryExists(

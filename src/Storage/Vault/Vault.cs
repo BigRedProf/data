@@ -2,6 +2,7 @@ using BigRedProf.Data.Core;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Vault
 {
@@ -9,8 +10,10 @@ namespace BigRedProf.Data.Storage.Vault
 	/// Concrete Vault wrapping an <see cref="IVaultProvider"/>. Supplies in-memory
 	/// <see cref="Code"/> overloads and independent verification over the ordinary
 	/// retrieval path.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class Vault
+	[Experimental("BRPSTORAGE001")]
+	public sealed class Vault
 	{
 		#region fields
 		private readonly IVaultProvider _provider;

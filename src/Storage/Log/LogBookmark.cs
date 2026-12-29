@@ -1,12 +1,15 @@
 using BigRedProf.Data.Core;
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// A replica-bound assertion of an exact log prefix.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogBookmark : IEquatable<LogBookmark>
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogBookmark : IEquatable<LogBookmark>
 	{
 		#region constructors
 		/// <summary>

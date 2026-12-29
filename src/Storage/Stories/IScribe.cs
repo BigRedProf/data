@@ -1,13 +1,16 @@
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Stories
 {
 	/// <summary>
 	/// Packs one model at a time onto a borrowed log writer.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
 	/// <typeparam name="T">The model type.</typeparam>
-	internal interface IScribe<T>
+	[Experimental("BRPSTORAGE001")]
+	public interface IScribe<T>
 	{
 		#region methods
 		/// <summary>

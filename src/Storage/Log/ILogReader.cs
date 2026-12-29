@@ -2,13 +2,16 @@ using BigRedProf.Data.Core;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// An independent reader cursor over committed bits.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal interface ILogReader : IAsyncDisposable
+	[Experimental("BRPSTORAGE001")]
+	public interface ILogReader : IAsyncDisposable
 	{
 		#region properties
 		/// <summary>

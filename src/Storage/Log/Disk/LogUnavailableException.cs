@@ -1,12 +1,15 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// The disk log cannot answer because storage is unavailable, inaccessible, or faulted.
 	/// Callers must not treat this as a missing log or as missing digest evidence.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogUnavailableException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogUnavailableException : LogException
 	{
 		#region constructors
 		/// <summary>

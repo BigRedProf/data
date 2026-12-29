@@ -3,13 +3,16 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Chronicles
 {
 	/// <summary>
 	/// A mutable ordered collection of Story entries. Publication records one transaction.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleDraft
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleDraft
 	{
 		#region fields
 		private readonly object _gate;
@@ -26,7 +29,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// Creates a Draft bound to <paramref name="chronicle"/>.
 		/// </summary>
 		/// <param name="chronicle">The Chronicle. Must not be null.</param>
-		public ChronicleDraft(Chronicle chronicle)
+		internal ChronicleDraft(Chronicle chronicle)
 		{
 			if(chronicle == null)
 				throw new ArgumentNullException(nameof(chronicle));

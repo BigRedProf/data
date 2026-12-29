@@ -1,11 +1,14 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Stories
 {
 	/// <summary>
 	/// Base type for Story outcomes that callers must handle explicitly.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal class StoryException : Exception
+	[Experimental("BRPSTORAGE001")]
+	public class StoryException : Exception
 	{
 		#region constructors
 		/// <summary>
@@ -34,8 +37,10 @@ namespace BigRedProf.Data.Storage.Stories
 
 	/// <summary>
 	/// A packed scribble occupied zero bits and cannot be appended.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class StoryZeroBitScribbleException : StoryException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class StoryZeroBitScribbleException : StoryException
 	{
 		#region constructors
 		/// <summary>
@@ -50,8 +55,10 @@ namespace BigRedProf.Data.Storage.Stories
 
 	/// <summary>
 	/// A decoder reported success without consuming any bits.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class StoryZeroProgressException : StoryException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class StoryZeroProgressException : StoryException
 	{
 		#region constructors
 		/// <summary>
@@ -66,8 +73,10 @@ namespace BigRedProf.Data.Storage.Stories
 
 	/// <summary>
 	/// The supplied writer is not bound to this Story's log handle.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class StoryWriterMismatchException : StoryException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class StoryWriterMismatchException : StoryException
 	{
 		#region constructors
 		/// <summary>

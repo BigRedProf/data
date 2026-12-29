@@ -84,7 +84,15 @@
 	-->
 	<PropertyGroup>
 		<MinVerTagPrefix>v</MinVerTagPrefix>
-		<MinVerMinimumMajorMinor>0.9</MinVerMinimumMajorMinor>
+		<!--
+		expedition-2 ships disposable prerelease packages for Digihouse's repo-local
+		feed. The newest tag is v0.11.0-rc.1, so history alone would keep the rc.1
+		prerelease identifiers. The 0.12 floor plus the expedition label make
+		untagged builds 0.12.0-expedition.0.N, matching the 0.x.y-expedition.N
+		packages Digihouse pins.
+		-->
+		<MinVerMinimumMajorMinor>0.12</MinVerMinimumMajorMinor>
+		<MinVerDefaultPreReleaseIdentifiers>expedition.0</MinVerDefaultPreReleaseIdentifiers>
 	</PropertyGroup>
 
 	<ItemGroup>
