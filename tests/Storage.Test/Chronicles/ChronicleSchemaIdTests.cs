@@ -257,6 +257,49 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				}
 			}
 		}
+
+		[Fact]
+		public async Task DeferredMismatchIsDetectedWhenNoScribbleFollowsTheLateDefinition()
+		{
+			MemoryLogProvider provider = new MemoryLogProvider();
+			ILog log = await ChronicleTestHelpers.CreateLogAsync(
+				provider,
+				ChronicleTestHelpers.PrimaryLogId
+			);
+			IPiedPiper piedPiper = ChronicleTestHelpers.CreatePiedPiper();
+
+			await using(Chronicle chronicle = await Chronicle.CreateAsync(
+				log,
+				piedPiper,
+				ChronicleTestHelpers.EmptyToken()
+			))
+			{
+				TextTrail lateStoryId = new TextTrail("Football", "LateSchemaNoScribble");
+
+				// Opened before the Story is defined, so the up-front check in
+				// GetStorytellerAsync cannot yet see any recorded schema to compare against.
+				await using(IStoryteller<int> teller = await chronicle.GetStorytellerAsync<int>(
+					lateStoryId,
+					ChronicleTestHelpers.ThrowingSchemaId
+				))
+				{
+					// Only the definition replays; no scribble for this Story ever follows
+					// it, so the mismatch must surface from the definition alone.
+					await chronicle.DefineTokenAsync(
+						lateStoryId,
+						new Code("00001110"),
+						new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
+					);
+
+					await Assert.ThrowsAsync<ChronicleSchemaMismatchException>(
+						async () =>
+						{
+							await teller.TellAsync();
+						}
+					);
+				}
+			}
+		}
 		#endregion
 
 		#region immutability on redefinition

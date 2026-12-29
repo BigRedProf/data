@@ -194,13 +194,14 @@ namespace BigRedProf.Data.Storage.Chronicles
 			{
 				ChronicleEntry entry = transaction.Entries[i];
 				if(entry.StoryId != null && entry.StoryId.Equals(_storyId))
-				{
-					// The Story may have been defined after this Storyteller opened; the reader's
-					// own token table has caught up to exactly this transaction by now.
-					_transactionReader.Tokens.RequireSchema(_storyId, _schemaId);
 					_pendingScribbles.Enqueue(entry.Scribble);
-				}
 			}
+
+			// The Story may have been defined after this Storyteller opened; the reader's own
+			// token table has caught up to exactly this transaction by now. Check unconditionally,
+			// not only when this transaction also carried a matching scribble, so a definition
+			// replaying alone (no scribble yet) still raises the mismatch immediately.
+			_transactionReader.Tokens.RequireSchema(_storyId, _schemaId);
 		}
 
 		private T DeliverCached()
