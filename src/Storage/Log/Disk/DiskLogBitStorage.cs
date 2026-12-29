@@ -54,7 +54,7 @@ namespace BigRedProf.Data.Storage.Log
 			if(endOffset > committedBitLength)
 				throw new LogReplicaBehindException(endOffset, committedBitLength);
 
-			CodeBuilder builder = new CodeBuilder(bitCount);
+			byte[] result = new byte[(int)DiskLogLayout.GetPackedByteCount(bitCount)];
 			int written = 0;
 			long remaining = bitCount;
 			long current = bitOffset;
@@ -83,108 +83,52 @@ namespace BigRedProf.Data.Storage.Log
 					)
 				);
 
-				for(int i = 0; i < chunk.Length; ++i)
-					builder[written + i] = chunk[i];
+				BitCopy.Copy(chunk.AsSpan(), 0, result, written, chunk.Length);
 
 				written += chunk.Length;
 				current = LogSegmentMath.AddBitCount(current, chunk.Length);
 				remaining -= chunk.Length;
 			}
 
-			return builder.Build();
+			return new Code(result, bitCount);
 		}
 
 		/// <summary>
-		/// Writes a staging copy of one segment covering the supplied committed bits.
+		/// Writes finished blocks at their final position and makes them durable. Nothing refers
+		/// to them until the manifest commits, and no committed byte is ever written again.
 		/// </summary>
 		/// <param name="logDirectory">The replica directory. Must not be null.</param>
-		/// <param name="stagingPath">The staging file path. Must not be null.</param>
 		/// <param name="segmentNumber">The segment number.</param>
-		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
-		/// <param name="previousCommittedBitLength">The committed length before this append.</param>
-		/// <param name="newCommittedBitLength">The committed length after this append.</param>
-		/// <param name="appendStartOffset">The append start offset.</param>
-		/// <param name="content">The bits being appended. Must not be null.</param>
-		public static void WriteStagingSegment(
+		/// <param name="positionInSegment">The byte-aligned bit position in the segment.</param>
+		/// <param name="content">The packed source bytes. Must not be null.</param>
+		/// <param name="contentBit">The first source bit.</param>
+		/// <param name="bitCount">The bits to write.</param>
+		public static void WriteBlocks(
 			string logDirectory,
-			string stagingPath,
 			long segmentNumber,
-			long segmentCapacityBits,
-			long previousCommittedBitLength,
-			long newCommittedBitLength,
-			long appendStartOffset,
-			Code content
+			long positionInSegment,
+			byte[] content,
+			long contentBit,
+			long bitCount
 		)
 		{
 			if(logDirectory == null)
 				throw new ArgumentNullException(nameof(logDirectory));
-			if(stagingPath == null)
-				throw new ArgumentNullException(nameof(stagingPath));
 			if(content == null)
 				throw new ArgumentNullException(nameof(content));
 
-			long segmentStart = LogSegmentMath.GetSegmentStartOffset(
-				segmentNumber,
-				segmentCapacityBits
-			);
-			long previousBits = GetCommittedBitsInSegment(
-				segmentNumber,
-				previousCommittedBitLength,
-				segmentCapacityBits
-			);
-			long newBits = GetCommittedBitsInSegment(
-				segmentNumber,
-				newCommittedBitLength,
-				segmentCapacityBits
-			);
-
-			using(FileStream destination = new FileStream(
-				stagingPath,
-				FileMode.Create,
+			byte[] packed = new byte[(int)DiskLogLayout.GetPackedByteCount(bitCount)];
+			BitCopy.Copy(content, contentBit, packed, 0, bitCount);
+			using(FileStream stream = new FileStream(
+				DiskLogLayout.GetSegmentPath(logDirectory, segmentNumber),
+				FileMode.OpenOrCreate,
 				FileAccess.Write,
-				FileShare.None
+				FileShare.ReadWrite | FileShare.Delete
 			))
 			{
-				PackedBitWriter writer = new PackedBitWriter(destination);
-				long copied = 0;
-				while(copied < previousBits)
-				{
-					int take = RemainingChunk(previousBits - copied);
-					Code chunk = ReadSegmentBits(
-						logDirectory,
-						segmentNumber,
-						copied,
-						take,
-						previousBits
-					);
-					writer.Append(chunk);
-					copied += take;
-				}
-
-				long appendEnd = LogSegmentMath.AddBitCount(appendStartOffset, content.Length);
-				long copyFrom = segmentStart + previousBits;
-				if(copyFrom < segmentStart)
-					copyFrom = segmentStart;
-				if(copyFrom < appendStartOffset)
-					copyFrom = appendStartOffset;
-
-				long copyTo = segmentStart + newBits;
-				if(copyTo > appendEnd)
-					copyTo = appendEnd;
-
-				long relative = copyFrom - appendStartOffset;
-				long toCopy = copyTo - copyFrom;
-				long copiedNew = 0;
-				while(copiedNew < toCopy)
-				{
-					int take = RemainingChunk(toCopy - copiedNew);
-					Code chunk = content[(int)(relative + copiedNew), take];
-					writer.Append(chunk);
-					copiedNew += take;
-				}
-
-				writer.Flush();
-				destination.Flush(true);
+				stream.Seek(positionInSegment / 8, SeekOrigin.Begin);
+				stream.Write(packed, 0, packed.Length);
+				stream.Flush(true);
 			}
 		}
 
@@ -325,16 +269,9 @@ namespace BigRedProf.Data.Storage.Log
 				);
 			}
 
-			CodeBuilder builder = new CodeBuilder(bitCount);
-			for(int i = 0; i < bitCount; ++i)
-			{
-				long absolute = positionInSegment + i;
-				int byteIndex = (int)((absolute / 8) - startByte);
-				int mask = 1 << (int)(absolute % 8);
-				builder[i] = (packed[byteIndex] & mask) == 0 ? Bit.Zero : Bit.One;
-			}
-
-			return builder.Build();
+			byte[] bits = new byte[(int)DiskLogLayout.GetPackedByteCount(bitCount)];
+			BitCopy.Copy(packed, positionInSegment - (startByte * 8), bits, 0, bitCount);
+			return new Code(bits, bitCount);
 		}
 
 		private static void RequireSegmentFileCovers(
@@ -383,63 +320,6 @@ namespace BigRedProf.Data.Storage.Log
 					exception
 				);
 			}
-		}
-
-		private static int RemainingChunk(long remaining)
-		{
-			if(remaining > DiskLogLayout.StreamChunkBits)
-				return DiskLogLayout.StreamChunkBits;
-
-			return (int)remaining;
-		}
-		#endregion
-
-		#region nested types
-		private sealed class PackedBitWriter
-		{
-			#region fields
-			private readonly Stream _stream;
-			private byte _currentByte;
-			private int _bitsInCurrentByte;
-			#endregion
-
-			#region constructors
-			public PackedBitWriter(Stream stream)
-			{
-				_stream = stream;
-				_currentByte = 0;
-				_bitsInCurrentByte = 0;
-			}
-			#endregion
-
-			#region methods
-			public void Append(Code bits)
-			{
-				for(int i = 0; i < bits.Length; ++i)
-				{
-					if(bits[i] == Bit.One)
-						_currentByte |= (byte)(1 << _bitsInCurrentByte);
-
-					_bitsInCurrentByte++;
-					if(_bitsInCurrentByte == 8)
-					{
-						_stream.WriteByte(_currentByte);
-						_currentByte = 0;
-						_bitsInCurrentByte = 0;
-					}
-				}
-			}
-
-			public void Flush()
-			{
-				if(_bitsInCurrentByte == 0)
-					return;
-
-				_stream.WriteByte(_currentByte);
-				_currentByte = 0;
-				_bitsInCurrentByte = 0;
-			}
-			#endregion
 		}
 		#endregion
 	}

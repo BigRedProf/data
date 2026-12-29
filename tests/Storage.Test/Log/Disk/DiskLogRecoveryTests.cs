@@ -73,12 +73,8 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				);
 
 				string segmentPath = DiskLogLayout.GetSegmentPath(logDirectory, 0);
-				byte[] committed = File.ReadAllBytes(segmentPath);
-				byte[] torn = new byte[committed.Length + 2];
-				committed.CopyTo(torn, 0);
-				torn[committed.Length] = 0xFF;
-				torn[committed.Length + 1] = 0xAA;
-				File.WriteAllBytes(segmentPath, torn);
+				Assert.False(File.Exists(segmentPath));
+				File.WriteAllBytes(segmentPath, new byte[] { 0xFF, 0xAA });
 
 				harness.Reopen();
 				ILog reopened = await harness.Provider.OpenLogAsync(LogTestHelpers.PrimaryLogId);

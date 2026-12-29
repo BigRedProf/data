@@ -1,6 +1,7 @@
 using BigRedProf.Data.Core;
 using System;
 using System.IO;
+using System.Security.Cryptography;
 
 namespace BigRedProf.Data.Storage.Log
 {
@@ -13,7 +14,7 @@ namespace BigRedProf.Data.Storage.Log
 		private static readonly byte[] DefinitionMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'D' };
 		private static readonly byte[] ManifestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'M' };
 		private static readonly byte[] DigestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'G' };
-		private const int FormatVersion = 1;
+		private const int FormatVersion = 2;
 		private const int Sha256DigestByteCount = 32;
 		#endregion
 
@@ -40,7 +41,7 @@ namespace BigRedProf.Data.Storage.Log
 				WriteInt64(stream, definition.SegmentCapacityBits);
 				WriteInt32(stream, definition.IntegrityVersion);
 				WriteGuid(stream, incarnationId);
-				return stream.ToArray();
+				return Seal(stream);
 			}
 		}
 
@@ -58,7 +59,7 @@ namespace BigRedProf.Data.Storage.Log
 			if(bytes == null)
 				throw new ArgumentNullException(nameof(bytes));
 
-			using(MemoryStream stream = new MemoryStream(bytes, false))
+			using(MemoryStream stream = Unseal(bytes))
 			{
 				RequireMagic(stream, DefinitionMagic, "definition");
 				RequireVersion(stream, "definition");
@@ -88,15 +89,19 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="incarnationId">The replica incarnation.</param>
 		/// <param name="committedBitLength">The committed length.</param>
 		/// <param name="writerToken">The current writer token. Must not be null.</param>
+		/// <param name="tail">The committed bits of the unfinished block. Must not be null.</param>
 		/// <returns>The encoded bytes.</returns>
 		public static byte[] EncodeManifest(
 			Guid incarnationId,
 			long committedBitLength,
-			Code writerToken
+			Code writerToken,
+			Code tail
 		)
 		{
 			if(writerToken == null)
 				throw new ArgumentNullException(nameof(writerToken));
+			if(tail == null)
+				throw new ArgumentNullException(nameof(tail));
 			if(committedBitLength < 0)
 			{
 				throw new LogInvalidRangeException(
@@ -111,7 +116,8 @@ namespace BigRedProf.Data.Storage.Log
 				WriteGuid(stream, incarnationId);
 				WriteInt64(stream, committedBitLength);
 				WriteCode(stream, writerToken);
-				return stream.ToArray();
+				WriteCode(stream, tail);
+				return Seal(stream);
 			}
 		}
 
@@ -121,17 +127,19 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="bytes">The encoded bytes. Must not be null.</param>
 		/// <param name="incarnationId">The decoded incarnation.</param>
 		/// <param name="committedBitLength">The decoded committed length.</param>
+		/// <param name="tail">The decoded bits of the unfinished block.</param>
 		/// <returns>The writer token.</returns>
 		public static Code DecodeManifest(
 			byte[] bytes,
 			out Guid incarnationId,
-			out long committedBitLength
+			out long committedBitLength,
+			out Code tail
 		)
 		{
 			if(bytes == null)
 				throw new ArgumentNullException(nameof(bytes));
 
-			using(MemoryStream stream = new MemoryStream(bytes, false))
+			using(MemoryStream stream = Unseal(bytes))
 			{
 				RequireMagic(stream, ManifestMagic, "manifest");
 				RequireVersion(stream, "manifest");
@@ -145,6 +153,7 @@ namespace BigRedProf.Data.Storage.Log
 				}
 
 				Code writerToken = ReadCode(stream);
+				tail = ReadCode(stream);
 				RequireEnd(stream, "manifest");
 				return writerToken;
 			}
@@ -168,7 +177,7 @@ namespace BigRedProf.Data.Storage.Log
 				WriteDigest(stream, digests.Content);
 				WriteDigest(stream, digests.Parent);
 				WriteDigest(stream, digests.Head);
-				return stream.ToArray();
+				return Seal(stream);
 			}
 		}
 
@@ -186,7 +195,7 @@ namespace BigRedProf.Data.Storage.Log
 			if(bytes == null)
 				throw new ArgumentNullException(nameof(bytes));
 
-			using(MemoryStream stream = new MemoryStream(bytes, false))
+			using(MemoryStream stream = Unseal(bytes))
 			{
 				RequireMagic(stream, DigestMagic, "digest");
 				RequireVersion(stream, "digest");
@@ -208,6 +217,39 @@ namespace BigRedProf.Data.Storage.Log
 		#endregion
 
 		#region private methods
+		private static byte[] Seal(MemoryStream stream)
+		{
+			// Metadata decides which bits are committed, so damage to it must never pass unnoticed.
+			byte[] record = stream.ToArray();
+			byte[] sealedRecord = new byte[record.Length + Sha256DigestByteCount];
+			using(SHA256 sha256 = SHA256.Create())
+			{
+				record.CopyTo(sealedRecord, 0);
+				sha256.ComputeHash(record).CopyTo(sealedRecord, record.Length);
+				return sealedRecord;
+			}
+		}
+
+		private static MemoryStream Unseal(byte[] bytes)
+		{
+			int recordLength = bytes.Length - Sha256DigestByteCount;
+			if(recordLength < 0)
+				throw new LogCorruptStorageException("A stored metadata record is too short.");
+
+			using(SHA256 sha256 = SHA256.Create())
+			{
+				byte[] actual = sha256.ComputeHash(bytes, 0, recordLength);
+				if(!bytes.AsSpan(recordLength).SequenceEqual(actual))
+				{
+					throw new LogCorruptStorageException(
+						"A stored metadata record does not match its checksum."
+					);
+				}
+			}
+
+			return new MemoryStream(bytes, 0, recordLength, false);
+		}
+
 		private static void WriteCode(
 			Stream stream,
 			Code code
