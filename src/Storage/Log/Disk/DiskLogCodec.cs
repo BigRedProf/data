@@ -14,7 +14,7 @@ namespace BigRedProf.Data.Storage.Log
 		private static readonly byte[] DefinitionMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'D' };
 		private static readonly byte[] ManifestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'M' };
 		private static readonly byte[] DigestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'G' };
-		private const int FormatVersion = 3;
+		private const int FormatVersion = 4;
 		private const int Sha256DigestByteCount = 32;
 		#endregion
 
@@ -92,13 +92,17 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="tail">The committed bits of the unfinished block. Must not be null.</param>
 		/// <param name="openSegmentChecksum">The checksum of the committed bytes in the
 		/// currently open segment. Must not be null.</param>
+		/// <param name="lastSealedSegmentChecksum">The content checksum of the most recently
+		/// sealed segment, or a baseline placeholder when no segment has sealed yet. Must not
+		/// be null.</param>
 		/// <returns>The encoded bytes.</returns>
 		public static byte[] EncodeManifest(
 			Guid incarnationId,
 			long committedBitLength,
 			Code writerToken,
 			Code tail,
-			Multihash openSegmentChecksum
+			Multihash openSegmentChecksum,
+			Multihash lastSealedSegmentChecksum
 		)
 		{
 			if(writerToken == null)
@@ -107,6 +111,8 @@ namespace BigRedProf.Data.Storage.Log
 				throw new ArgumentNullException(nameof(tail));
 			if(openSegmentChecksum == null)
 				throw new ArgumentNullException(nameof(openSegmentChecksum));
+			if(lastSealedSegmentChecksum == null)
+				throw new ArgumentNullException(nameof(lastSealedSegmentChecksum));
 			if(committedBitLength < 0)
 			{
 				throw new LogInvalidRangeException(
@@ -123,6 +129,7 @@ namespace BigRedProf.Data.Storage.Log
 				WriteCode(stream, writerToken);
 				WriteCode(stream, tail);
 				WriteDigest(stream, openSegmentChecksum);
+				WriteDigest(stream, lastSealedSegmentChecksum);
 				return Seal(stream);
 			}
 		}
@@ -136,13 +143,16 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="tail">The decoded bits of the unfinished block.</param>
 		/// <param name="openSegmentChecksum">The decoded checksum of the committed bytes
 		/// in the currently open segment.</param>
+		/// <param name="lastSealedSegmentChecksum">The decoded content checksum of the most
+		/// recently sealed segment, or a baseline placeholder when none has sealed yet.</param>
 		/// <returns>The writer token.</returns>
 		public static Code DecodeManifest(
 			byte[] bytes,
 			out Guid incarnationId,
 			out long committedBitLength,
 			out Code tail,
-			out Multihash openSegmentChecksum
+			out Multihash openSegmentChecksum,
+			out Multihash lastSealedSegmentChecksum
 		)
 		{
 			if(bytes == null)
@@ -164,6 +174,7 @@ namespace BigRedProf.Data.Storage.Log
 				Code writerToken = ReadCode(stream);
 				tail = ReadCode(stream);
 				openSegmentChecksum = ReadDigest(stream);
+				lastSealedSegmentChecksum = ReadDigest(stream);
 				RequireEnd(stream, "manifest");
 				return writerToken;
 			}

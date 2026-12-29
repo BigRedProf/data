@@ -62,6 +62,7 @@ namespace BigRedProf.Data.Storage.Log
 		private long _committedBitLength;
 		private Code _tail;
 		private Multihash _openSegmentChecksum;
+		private Multihash _lastSealedSegmentChecksum;
 		private Guid _activeSessionId;
 		private int _nextSessionNumber;
 		private LifecycleState _state;
@@ -79,6 +80,9 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="tail">The recovered bits of the unfinished block. Must not be null.</param>
 		/// <param name="openSegmentChecksum">The verified checksum of the committed bytes
 		/// in the currently open segment. Must not be null.</param>
+		/// <param name="lastSealedSegmentChecksum">The verified content checksum of the most
+		/// recently sealed segment, or a baseline placeholder when none has sealed yet. Must
+		/// not be null.</param>
 		/// <param name="faultHook">The fault hook. Must not be null.</param>
 		public DiskLogStore(
 			string logDirectory,
@@ -88,6 +92,7 @@ namespace BigRedProf.Data.Storage.Log
 			long committedBitLength,
 			Code tail,
 			Multihash openSegmentChecksum,
+			Multihash lastSealedSegmentChecksum,
 			ILogFaultHook faultHook
 		)
 		{
@@ -103,6 +108,8 @@ namespace BigRedProf.Data.Storage.Log
 				throw new ArgumentNullException(nameof(tail));
 			if(openSegmentChecksum == null)
 				throw new ArgumentNullException(nameof(openSegmentChecksum));
+			if(lastSealedSegmentChecksum == null)
+				throw new ArgumentNullException(nameof(lastSealedSegmentChecksum));
 			_gate = new object();
 			_writeGate = new object();
 			_lifecycleGate = new object();
@@ -115,6 +122,7 @@ namespace BigRedProf.Data.Storage.Log
 			_committedBitLength = committedBitLength;
 			_tail = tail;
 			_openSegmentChecksum = openSegmentChecksum;
+			_lastSealedSegmentChecksum = lastSealedSegmentChecksum;
 			_activeSessionId = Guid.Empty;
 			_nextSessionNumber = 1;
 			_state = DiskLogLayout.FileExists(DiskLogLayout.GetDestroyedPath(logDirectory))
@@ -307,12 +315,14 @@ namespace BigRedProf.Data.Storage.Log
 				long previousLength;
 				Code previousTail;
 				Multihash previousOpenSegmentChecksum;
+				Multihash previousLastSealedSegmentChecksum;
 				lock(_gate)
 				{
 					ThrowIfAppendRejected(sessionId, expectedWriterToken, expectedBitOffset);
 					previousLength = _committedBitLength;
 					previousTail = _tail;
 					previousOpenSegmentChecksum = _openSegmentChecksum;
+					previousLastSealedSegmentChecksum = _lastSealedSegmentChecksum;
 				}
 
 				Action? pause = AfterAppendAcceptedBeforeWrite;
@@ -322,6 +332,7 @@ namespace BigRedProf.Data.Storage.Log
 				long endOffset = LogSegmentMath.AddBitCount(previousLength, content.Length);
 				Code newTail;
 				Multihash newOpenSegmentChecksum;
+				Multihash newLastSealedSegmentChecksum;
 				try
 				{
 					// The bytes already committed to the open segment are not rewritten by this
@@ -349,6 +360,29 @@ namespace BigRedProf.Data.Storage.Log
 					newTail = WriteFinishedBlocks(previousLength, previousTail, endOffset, content);
 					long finishedLength = GetFinishedLength(endOffset, _definition.SegmentCapacityBits);
 					newOpenSegmentChecksum = ComputeOpenSegmentChecksum(finishedLength);
+
+					// A segment seals the instant committed length reaches its end (see
+					// GetFinishedLength), so the newly finished bytes just written above are
+					// already the complete, durable content of the segment named by
+					// newSealedCount - 1. Capture its checksum now, while it is known-good,
+					// so a later bit flip there is still caught on the next reopen even
+					// though appends never touch sealed bytes again.
+					long previousSealedCount = LogSegmentMath.GetSealedSegmentCount(
+						previousLength,
+						_definition.SegmentCapacityBits
+					);
+					long newSealedCount = LogSegmentMath.GetSealedSegmentCount(
+						endOffset,
+						_definition.SegmentCapacityBits
+					);
+					newLastSealedSegmentChecksum = newSealedCount > previousSealedCount
+						? ComputeSealedSegmentContent(
+							_logDirectory,
+							_definition.SegmentCapacityBits,
+							endOffset,
+							newSealedCount - 1
+						)
+						: previousLastSealedSegmentChecksum;
 				}
 				catch(Exception exception)
 				{
@@ -365,10 +399,11 @@ namespace BigRedProf.Data.Storage.Log
 				lock(_gate)
 				{
 					ThrowIfAppendRejected(sessionId, expectedWriterToken, previousLength);
-					PublishManifest(endOffset, _writerToken, newTail, newOpenSegmentChecksum);
+					PublishManifest(endOffset, _writerToken, newTail, newOpenSegmentChecksum, newLastSealedSegmentChecksum);
 					_committedBitLength = endOffset;
 					_tail = newTail;
 					_openSegmentChecksum = newOpenSegmentChecksum;
+					_lastSealedSegmentChecksum = newLastSealedSegmentChecksum;
 					WakeWaiters();
 					return endOffset;
 				}
@@ -417,7 +452,7 @@ namespace BigRedProf.Data.Storage.Log
 				if(_writerToken != expectedWriterToken)
 					throw new LogTokenMismatchException();
 
-				PublishManifest(_committedBitLength, newWriterToken, _tail, _openSegmentChecksum);
+				PublishManifest(_committedBitLength, newWriterToken, _tail, _openSegmentChecksum, _lastSealedSegmentChecksum);
 				_writerToken = newWriterToken;
 				_activeSessionId = Guid.Empty;
 			}
@@ -787,6 +822,7 @@ namespace BigRedProf.Data.Storage.Log
 			Code writerToken;
 			Code tail;
 			Multihash openSegmentChecksum;
+			Multihash lastSealedSegmentChecksum;
 			try
 			{
 				writerToken = DiskLogCodec.DecodeManifest(
@@ -794,7 +830,8 @@ namespace BigRedProf.Data.Storage.Log
 					out manifestIncarnation,
 					out committedBitLength,
 					out tail,
-					out openSegmentChecksum
+					out openSegmentChecksum,
+					out lastSealedSegmentChecksum
 				);
 			}
 			catch(LogCorruptStorageException exception)
@@ -887,6 +924,52 @@ namespace BigRedProf.Data.Storage.Log
 				);
 			}
 
+			// The open-segment check above re-hashes only the currently open segment, so a
+			// flipped byte in an already-sealed segment would otherwise pass recovery
+			// unnoticed (#168). Re-verify the most recently sealed segment against the
+			// checksum captured when it sealed. This bounds the added cost to one segment's
+			// worth of reading and hashing, the same order as the open-segment check above,
+			// regardless of how many segments the log has sealed in total; it does not
+			// protect older sealed segments once a newer one has sealed.
+			long sealedSegmentCount = LogSegmentMath.GetSealedSegmentCount(
+				finishedLength,
+				definition.SegmentCapacityBits
+			);
+			if(sealedSegmentCount > 0)
+			{
+				long lastSealedSegmentNumber = sealedSegmentCount - 1;
+				string lastSealedSegmentPath = DiskLogLayout.GetSegmentPath(
+					logDirectory,
+					lastSealedSegmentNumber
+				);
+
+				Multihash actualLastSealedSegmentChecksum;
+				try
+				{
+					actualLastSealedSegmentChecksum = ComputeSealedSegmentContent(
+						logDirectory,
+						definition.SegmentCapacityBits,
+						finishedLength,
+						lastSealedSegmentNumber
+					);
+				}
+				catch(LogCorruptStorageException exception)
+				{
+					throw DescribeCorruptStorage(logDirectory, lastSealedSegmentPath, exception);
+				}
+
+				if(actualLastSealedSegmentChecksum != lastSealedSegmentChecksum)
+				{
+					throw DescribeCorruptStorage(
+						logDirectory,
+						lastSealedSegmentPath,
+						new LogCorruptStorageException(
+							"The committed bytes in the most recently sealed segment do not match its stored checksum."
+						)
+					);
+				}
+			}
+
 			return new DiskLogStore(
 				logDirectory,
 				definition,
@@ -895,6 +978,7 @@ namespace BigRedProf.Data.Storage.Log
 				committedBitLength,
 				tail,
 				openSegmentChecksum,
+				lastSealedSegmentChecksum,
 				faultHook
 			);
 		}
@@ -941,13 +1025,26 @@ namespace BigRedProf.Data.Storage.Log
 				0
 			);
 
+			// No segment has sealed yet, so this value is never compared; Recover only
+			// checks it once GetSealedSegmentCount is positive.
+			Multihash lastSealedSegmentChecksum = LogIntegrityProfile.ComputeBaseline(
+				definition.SegmentCapacityBits
+			);
+
 			DiskLogLayout.WriteAllBytesFlushed(
 				DiskLogLayout.GetDefinitionPath(logDirectory),
 				DiskLogCodec.EncodeDefinition(definition, incarnationId)
 			);
 			DiskLogLayout.WriteAllBytesFlushed(
 				DiskLogLayout.GetManifestPath(logDirectory),
-				DiskLogCodec.EncodeManifest(incarnationId, 0, initialToken, new Code(0), openSegmentChecksum)
+				DiskLogCodec.EncodeManifest(
+					incarnationId,
+					0,
+					initialToken,
+					new Code(0),
+					openSegmentChecksum,
+					lastSealedSegmentChecksum
+				)
 			);
 
 			return new DiskLogStore(
@@ -958,6 +1055,7 @@ namespace BigRedProf.Data.Storage.Log
 				0,
 				new Code(0),
 				openSegmentChecksum,
+				lastSealedSegmentChecksum,
 				faultHook
 			);
 		}
@@ -1254,6 +1352,41 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
+		/// Computes the content checksum of one sealed segment by reading it back from
+		/// disk, bounded to that one segment's capacity regardless of how many segments
+		/// the log has sealed in total.
+		/// </summary>
+		/// <param name="logDirectory">The replica directory. Must not be null.</param>
+		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
+		/// <param name="committedBitLength">A committed-length fence covering the whole
+		/// requested segment.</param>
+		/// <param name="segmentNumber">The zero-based sealed segment number.</param>
+		/// <returns>The segment's content checksum.</returns>
+		private static Multihash ComputeSealedSegmentContent(
+			string logDirectory,
+			long segmentCapacityBits,
+			long committedBitLength,
+			long segmentNumber
+		)
+		{
+			long segmentStart = LogSegmentMath.GetSegmentStartOffset(segmentNumber, segmentCapacityBits);
+			return LogIntegrityProfile.ComputeSegmentContent(
+				segmentCapacityBits,
+				delegate(long relativeOffset, int bitCount)
+				{
+					long absoluteOffset = LogSegmentMath.AddBitCount(segmentStart, relativeOffset);
+					return DiskLogBitStorage.ReadExactly(
+						logDirectory,
+						segmentCapacityBits,
+						committedBitLength,
+						absoluteOffset,
+						bitCount
+					);
+				}
+			);
+		}
+
+		/// <summary>
 		/// Enriches a corrupt-storage outcome with the log ID and file path, which the
 		/// codec cannot name on its own.
 		/// </summary>
@@ -1296,7 +1429,8 @@ namespace BigRedProf.Data.Storage.Log
 			long committedBitLength,
 			Code writerToken,
 			Code tail,
-			Multihash openSegmentChecksum
+			Multihash openSegmentChecksum,
+			Multihash lastSealedSegmentChecksum
 		)
 		{
 			string stagingPath = Path.Combine(
@@ -1312,7 +1446,8 @@ namespace BigRedProf.Data.Storage.Log
 						committedBitLength,
 						writerToken,
 						tail,
-						openSegmentChecksum
+						openSegmentChecksum,
+						lastSealedSegmentChecksum
 					)
 				);
 				DiskLogLayout.PublishFile(
