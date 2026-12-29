@@ -302,6 +302,68 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 		}
 		#endregion
 
+		#region deferred mismatch and a shared transaction
+		[Fact]
+		public async Task DeferredMismatchSurvivesACaughtRetryWhenAScribbleSharesTheDefiningTransaction()
+		{
+			MemoryLogProvider provider = new MemoryLogProvider();
+			ILog log = await ChronicleTestHelpers.CreateLogAsync(
+				provider,
+				ChronicleTestHelpers.PrimaryLogId
+			);
+			IPiedPiper piedPiper = ChronicleTestHelpers.CreatePiedPiper();
+
+			await using(Chronicle chronicle = await Chronicle.CreateAsync(
+				log,
+				piedPiper,
+				ChronicleTestHelpers.EmptyToken()
+			))
+			{
+				TextTrail lateStoryId = new TextTrail("Football", "LateSchemaWithScribble");
+
+				// Opened before the Story is defined, so the up-front check in
+				// GetStorytellerAsync cannot yet see any recorded schema to compare against.
+				await using(IStoryteller<int> teller = await chronicle.GetStorytellerAsync<int>(
+					lateStoryId,
+					ChronicleTestHelpers.ThrowingSchemaId
+				))
+				{
+					// The definition and a scribble for the same Story replay together in a
+					// single transaction, so the queueing and the schema check race within
+					// one call to EnqueueMatching.
+					ChronicleDraft draft = chronicle.CreateDraft();
+					draft.DefineToken(
+						lateStoryId,
+						new Code("00001111"),
+						new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
+					);
+					draft.GetDraftScribe<MutablePayload>(
+						lateStoryId,
+						ChronicleTestHelpers.MutablePayloadSchemaId
+					).Scribble(new MutablePayload(7));
+					await draft.PublishAsync();
+
+					await Assert.ThrowsAsync<ChronicleSchemaMismatchException>(
+						async () =>
+						{
+							await teller.TellAsync();
+						}
+					);
+
+					// A caller that catches the mismatch and tries again must see the same
+					// mismatch, not a model quietly decoded with the wrong PackRat from a
+					// scribble that slipped into the queue before the check ran.
+					await Assert.ThrowsAsync<ChronicleSchemaMismatchException>(
+						async () =>
+						{
+							await teller.TellAsync();
+						}
+					);
+				}
+			}
+		}
+		#endregion
+
 		#region immutability on redefinition
 		[Fact]
 		public async Task RedefinitionWithADifferentSchemaIsRejected()

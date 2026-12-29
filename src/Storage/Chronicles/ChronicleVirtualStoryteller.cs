@@ -27,6 +27,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		private bool _hasCachedModel;
 		private T _cachedModel;
 		private int _cachedBitCount;
+		private ChronicleSchemaMismatchException? _fault;
 		private bool _disposed;
 		#endregion
 
@@ -70,6 +71,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			_hasCachedModel = false;
 			_cachedModel = default!;
 			_cachedBitCount = 0;
+			_fault = null;
 			_disposed = false;
 		}
 		#endregion
@@ -157,6 +159,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 			CancellationToken cancellationToken
 		)
 		{
+			if(_fault != null)
+				throw _fault;
+
 			while(_pendingScribbles.Count == 0)
 			{
 				bool available = await _transactionReader.HasTransactionAsync(
@@ -190,18 +195,31 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 		private void EnqueueMatching(ChronicleTransaction transaction)
 		{
+			// The Story may have been defined after this Storyteller opened; the reader's own
+			// token table has caught up to exactly this transaction by now. Check unconditionally,
+			// not only when this transaction also carried a matching scribble, so a definition
+			// replaying alone (no scribble yet) still raises the mismatch immediately. Check
+			// before enqueueing anything from this transaction: a mismatched definition sharing
+			// a transaction with a scribble must not let that scribble reach the queue, where a
+			// caller that retries after catching the exception would decode it with the wrong
+			// PackRat instead of seeing the mismatch again. Latch the fault so the retry rethrows
+			// it directly rather than consuming the already-exhausted transaction stream.
+			try
+			{
+				_transactionReader.Tokens.RequireSchema(_storyId, _schemaId);
+			}
+			catch(ChronicleSchemaMismatchException fault)
+			{
+				_fault = fault;
+				throw;
+			}
+
 			for(int i = 0; i < transaction.Entries.Count; ++i)
 			{
 				ChronicleEntry entry = transaction.Entries[i];
 				if(entry.StoryId != null && entry.StoryId.Equals(_storyId))
 					_pendingScribbles.Enqueue(entry.Scribble);
 			}
-
-			// The Story may have been defined after this Storyteller opened; the reader's own
-			// token table has caught up to exactly this transaction by now. Check unconditionally,
-			// not only when this transaction also carried a matching scribble, so a definition
-			// replaying alone (no scribble yet) still raises the mismatch immediately.
-			_transactionReader.Tokens.RequireSchema(_storyId, _schemaId);
 		}
 
 		private T DeliverCached()
