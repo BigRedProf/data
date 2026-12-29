@@ -21,7 +21,7 @@ on:
     # main's rules applying. Without this, every one of those merges happens
     # with no build check at all and the batch is verified only on the way out
     # -- which is exactly when a break is most expensive to attribute.
-    branches: [ "main", "integration/**" ]
+    branches: [ "main", "integration/**", "expedition-2" ]
 
 jobs:
   build:
