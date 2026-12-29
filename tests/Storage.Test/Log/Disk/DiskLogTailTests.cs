@@ -211,6 +211,80 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				Assert.Equal(0, await recreated.GetCommittedBitLengthAsync());
 			}
 		}
+
+		[Fact]
+		public async Task DisposeWaitsForAnInFlightDestroyToPublishItsMarkerBeforeReleasingTheRoot()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, 8, new Code(0));
+				ILogReplica replica = ((LogHandle)log).Replica;
+				DiskLogStore store = ((DiskLogReplica)replica).Store;
+
+				TaskCompletionSource<bool> reached = new TaskCompletionSource<bool>(
+					TaskCreationOptions.RunContinuationsAsynchronously
+				);
+				TaskCompletionSource<bool> release = new TaskCompletionSource<bool>(
+					TaskCreationOptions.RunContinuationsAsynchronously
+				);
+				store.BeforePublishDestroyedMarker = delegate
+				{
+					reached.TrySetResult(true);
+					release.Task.GetAwaiter().GetResult();
+				};
+
+				Task destroyTask = Task.Run(() => replica.DestroyAsync().AsTask());
+				await reached.Task;
+
+				// The last provider for this root disposing concurrently must not release
+				// root ownership (and let a successor recover this directory) until the
+				// in-flight destroy above has durably published its marker.
+				Task disposeTask = Task.Run(() => harness.Provider.Dispose());
+				await Task.Delay(50);
+				Assert.False(disposeTask.IsCompleted);
+
+				release.TrySetResult(true);
+				await destroyTask;
+				await disposeTask;
+
+				harness.Reopen();
+				ILog recreated = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, 8, new Code(0));
+				Assert.Equal(0, await recreated.GetCommittedBitLengthAsync());
+			}
+		}
+
+		[Fact]
+		public async Task DestroyRevertsToOpenWhenTheMarkerCannotBePublished()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, 8, new Code(0));
+				ILogReplica replica = ((LogHandle)log).Replica;
+
+				// A directory occupying the destroyed-marker path makes publishing it fail,
+				// the same way a disk-full or permission failure would.
+				string destroyedPath = DiskLogLayout.GetDestroyedPath(
+					harness.GetLogDirectory(LogTestHelpers.PrimaryLogId)
+				);
+				Directory.CreateDirectory(destroyedPath);
+
+				await Assert.ThrowsAsync<LogUnavailableException>(
+					async () => await replica.DestroyAsync()
+				);
+
+				Directory.Delete(destroyedPath);
+
+				// The replica stayed open: it still accepts writes, and a later destroy
+				// (once the marker can actually be published) still succeeds.
+				await using(ILogWriter writer = await log.OpenWriterAsync(new Code(0)))
+					Assert.Equal(3, await writer.AppendAsync(new Code("111")));
+
+				await replica.DestroyAsync();
+
+				ILog recreated = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, 8, new Code(0));
+				Assert.Equal(0, await recreated.GetCommittedBitLengthAsync());
+			}
+		}
 		#endregion
 
 		#region private functions
