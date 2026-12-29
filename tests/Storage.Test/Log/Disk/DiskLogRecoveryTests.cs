@@ -202,6 +202,52 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 		}
 
 		[Fact]
+		public async Task AppendDetectsACorruptedOpenSegmentPrefixBeforePublishingANewChecksum()
+		{
+			// Two blocks per segment so a full finished block lands in a segment that
+			// is still open (committed length 1 block < capacity 2 blocks), matching
+			// the setup in SingleBitFlipAnywhereInTheOpenSegmentsCommittedRangeIsDetectedOnReopen.
+			const long segmentCapacityBits = 2 * DiskLogLayout.BlockBits;
+			byte[] contentBytes = new byte[DiskLogLayout.BlockBits / 8];
+			for(int i = 0; i < contentBytes.Length; ++i)
+				contentBytes[i] = (byte)(0xA5 ^ i);
+			Code content = new Code(contentBytes, (int)DiskLogLayout.BlockBits);
+
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					segmentCapacityBits,
+					LogTestHelpers.EmptyToken()
+				);
+
+				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					await writer.AppendAsync(content);
+
+					// Flip a byte in the already-committed finished block while the writer
+					// session stays open, without reopening the store. The next append must
+					// catch this itself: it is the only remaining chance before the damaged
+					// prefix is folded into a newly published, matching checksum.
+					string segmentPath = DiskLogLayout.GetSegmentPath(
+						harness.GetLogDirectory(LogTestHelpers.PrimaryLogId),
+						0
+					);
+					byte[] committedBytes = File.ReadAllBytes(segmentPath);
+					committedBytes[0] ^= 0x01;
+					File.WriteAllBytes(segmentPath, committedBytes);
+
+					await Assert.ThrowsAsync<LogCorruptStorageException>(
+						async () =>
+						{
+							await writer.AppendAsync(new Code("0"));
+						}
+					);
+				}
+			}
+		}
+
+		[Fact]
 		public async Task TruncatedCommittedSegmentIsReportedWithoutInventingZeros()
 		{
 			using(DiskLogTestHarness harness = new DiskLogTestHarness())

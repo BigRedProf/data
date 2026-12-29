@@ -306,11 +306,13 @@ namespace BigRedProf.Data.Storage.Log
 			{
 				long previousLength;
 				Code previousTail;
+				Multihash previousOpenSegmentChecksum;
 				lock(_gate)
 				{
 					ThrowIfAppendRejected(sessionId, expectedWriterToken, expectedBitOffset);
 					previousLength = _committedBitLength;
 					previousTail = _tail;
+					previousOpenSegmentChecksum = _openSegmentChecksum;
 				}
 
 				Action? pause = AfterAppendAcceptedBeforeWrite;
@@ -322,6 +324,28 @@ namespace BigRedProf.Data.Storage.Log
 				Multihash newOpenSegmentChecksum;
 				try
 				{
+					// The bytes already committed to the open segment are not rewritten by this
+					// append (it only writes past them), so a bit flipped there while the store
+					// stayed open would otherwise go unnoticed: the recompute below just hashes
+					// whatever is on disk now and happily publishes a new checksum over the
+					// damaged prefix. Re-verify that prefix against the checksum already on
+					// record before trusting it as part of the new one.
+					long previousFinishedLength = GetFinishedLength(previousLength, _definition.SegmentCapacityBits);
+					Multihash actualPreviousChecksum = ComputeOpenSegmentChecksum(previousFinishedLength);
+					if(actualPreviousChecksum != previousOpenSegmentChecksum)
+					{
+						throw DescribeCorruptStorage(
+							_logDirectory,
+							DiskLogLayout.GetSegmentPath(
+								_logDirectory,
+								LogSegmentMath.GetSealedSegmentCount(previousFinishedLength, _definition.SegmentCapacityBits)
+							),
+							new LogCorruptStorageException(
+								"The committed bytes in the open segment do not match the stored checksum."
+							)
+						);
+					}
+
 					newTail = WriteFinishedBlocks(previousLength, previousTail, endOffset, content);
 					long finishedLength = GetFinishedLength(endOffset, _definition.SegmentCapacityBits);
 					newOpenSegmentChecksum = ComputeOpenSegmentChecksum(finishedLength);
