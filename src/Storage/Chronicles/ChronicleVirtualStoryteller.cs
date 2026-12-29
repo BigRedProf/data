@@ -18,6 +18,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		private readonly Chronicle _chronicle;
 		private readonly TextTrail _storyId;
 		private readonly PackRat<T> _packRat;
+		private readonly Guid _schemaId;
 		private readonly ChronicleTransactionReader _transactionReader;
 		private readonly Queue<Code> _pendingScribbles;
 		private readonly List<Code> _deliveredScribbles;
@@ -36,10 +37,12 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// <param name="chronicle">The Chronicle. Must not be null.</param>
 		/// <param name="storyId">The constituent Story identifier. Must not be null.</param>
 		/// <param name="packRat">The resolved PackRat. Must not be null.</param>
+		/// <param name="schemaId">The schema the caller brought.</param>
 		public ChronicleVirtualStoryteller(
 			Chronicle chronicle,
 			TextTrail storyId,
 			PackRat<T> packRat,
+			Guid schemaId,
 			ChronicleTransactionReader transactionReader
 		)
 		{
@@ -54,6 +57,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			_chronicle = chronicle;
 			_storyId = storyId;
 			_packRat = packRat;
+			_schemaId = schemaId;
 			_transactionReader = transactionReader;
 			_pendingScribbles = new Queue<Code>();
 			_deliveredScribbles = new List<Code>();
@@ -190,7 +194,12 @@ namespace BigRedProf.Data.Storage.Chronicles
 			{
 				ChronicleEntry entry = transaction.Entries[i];
 				if(entry.StoryId != null && entry.StoryId.Equals(_storyId))
+				{
+					// The Story may have been defined after this Storyteller opened; the reader's
+					// own token table has caught up to exactly this transaction by now.
+					_transactionReader.Tokens.RequireSchema(_storyId, _schemaId);
 					_pendingScribbles.Enqueue(entry.Scribble);
+				}
 			}
 		}
 

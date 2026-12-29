@@ -54,7 +54,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 					{
 						await priorWriter.DefineTokenAsync(
 							lateStoryId,
-							lateToken
+							lateToken,
+							new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 						).ConfigureAwait(false);
 					}
 				}
@@ -78,7 +79,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				Code afterToken = new Code("00001001");
 				ChronicleBookmark bookmark = await chronicle.DefineTokenAsync(
 					afterId,
-					afterToken
+					afterToken,
+					new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 				);
 				Assert.NotNull(bookmark);
 

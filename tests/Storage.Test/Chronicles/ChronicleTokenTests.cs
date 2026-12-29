@@ -27,7 +27,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			{
 				await chronicle.DefineTokenAsync(
 					ChronicleTestHelpers.ScoringId,
-					ChronicleTestHelpers.ScoringToken
+					ChronicleTestHelpers.ScoringToken,
+					new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 				);
 				Code scoringToken;
 				Assert.True(
@@ -64,7 +65,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 					{
 						await chronicle.DefineTokenAsync(
 							new TextTrail("Football", "Game"),
-							new Code("00000111")
+							new Code("00000111"),
+							new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 						);
 					}
 				);
@@ -73,7 +75,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 					{
 						await chronicle.DefineTokenAsync(
 							new TextTrail("Football", "Commentary"),
-							ChronicleTestHelpers.GameToken
+							ChronicleTestHelpers.GameToken,
+							new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 						);
 					}
 				);
@@ -104,7 +107,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 					{
 						await chronicle.DefineTokenAsync(
 							ChronicleTestHelpers.GameId,
-							ChronicleTestHelpers.CrowdToken
+							ChronicleTestHelpers.CrowdToken,
+							new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 						);
 					}
 				);
@@ -201,7 +205,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				{
 					new ChronicleStoryDefinition(
 						ChronicleTestHelpers.GameId,
-						ChronicleTestHelpers.GameToken
+						ChronicleTestHelpers.GameToken,
+						new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 					)
 				}
 			))
@@ -214,7 +219,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				{
 					new ChronicleStoryDefinition(
 						ChronicleTestHelpers.CrowdId,
-						ChronicleTestHelpers.GameToken
+						ChronicleTestHelpers.GameToken,
+						new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 					)
 				}
 			))

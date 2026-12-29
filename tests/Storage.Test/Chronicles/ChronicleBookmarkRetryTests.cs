@@ -33,7 +33,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			{
 				await chronicle.DefineTokenAsync(
 					ChronicleTestHelpers.ScoringId,
-					ChronicleTestHelpers.ScoringToken
+					ChronicleTestHelpers.ScoringToken,
+					new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 				);
 
 				await using(ChronicleTransactionReader reader =
@@ -176,16 +177,16 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			))
 			{
 				ChronicleDraft draft = chronicle.CreateDraft();
-				draft.GetDraftScribe<bool>(
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				await draft.PublishAsync();
 
-				await using(IStoryteller<bool> teller =
-					await chronicle.GetStorytellerAsync<bool>(
+				await using(IStoryteller<MutablePayload> teller =
+					await chronicle.GetStorytellerAsync<MutablePayload>(
 						ChronicleTestHelpers.GameId,
-						CoreSchema.Boolean
+						ChronicleTestHelpers.MutablePayloadSchemaId
 					))
 				{
 					log.FailNextBookmark();
@@ -198,8 +199,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 
 					Assert.Equal(0, teller.BitOffset);
 					Assert.True(await teller.HasScribbleForMeAsync());
-					Assert.True(await teller.TellAsync());
-					Assert.Equal(1, teller.BitOffset);
+					Assert.Equal(1, (await teller.TellAsync()).Value);
+					Assert.Equal(8, teller.BitOffset);
 					Assert.False(await teller.HasScribbleForMeAsync());
 				}
 			}
@@ -231,7 +232,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 						{
 							await chronicle.DefineTokenAsync(
 								ChronicleTestHelpers.ScoringId,
-								ChronicleTestHelpers.ScoringToken
+								ChronicleTestHelpers.ScoringToken,
+								new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 							);
 						}
 					);
@@ -250,20 +252,20 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				Assert.Equal(await log.GetCommittedBitLengthAsync(), tail.BitOffset);
 
 				ChronicleDraft next = chronicle.CreateDraft();
-				next.GetDraftScribe<bool>(
+				next.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				ChronicleBookmark published = await next.PublishAsync();
 				Assert.True(published.BitOffset > tail.BitOffset);
 
-				await using(IStoryteller<bool> teller =
-					await chronicle.GetStorytellerAsync<bool>(
+				await using(IStoryteller<MutablePayload> teller =
+					await chronicle.GetStorytellerAsync<MutablePayload>(
 						ChronicleTestHelpers.GameId,
-						CoreSchema.Boolean
+						ChronicleTestHelpers.MutablePayloadSchemaId
 					))
 				{
-					Assert.True(await teller.TellAsync());
+					Assert.Equal(1, (await teller.TellAsync()).Value);
 				}
 			}
 		}

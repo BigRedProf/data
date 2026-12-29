@@ -4,7 +4,8 @@ using System;
 namespace BigRedProf.Data.Storage.Chronicles
 {
 	/// <summary>
-	/// Packs a StoryDefinitions record: TextTrail directly, then the Code token.
+	/// Packs a StoryDefinitions record: TextTrail directly, the Code token, then the agreed
+	/// schema identifier unconditionally. The schema is mandatory, so no presence bit is spent.
 	/// </summary>
 	internal sealed class ChronicleStoryDefinitionPackRat : PackRat<ChronicleStoryDefinition>
 	{
@@ -35,8 +36,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 				CoreSchema.TextTrail
 			);
 			PackRat<Code> codePackRat = PiedPiper.GetPackRat<Code>(CoreSchema.Code);
+			PackRat<Guid> guidPackRat = PiedPiper.GetPackRat<Guid>(CoreSchema.Guid);
 			trailPackRat.PackModel(stream, model.StoryId);
 			codePackRat.PackModel(stream, model.Token);
+			guidPackRat.PackModel(stream, model.SchemaId);
 		}
 
 		/// <inheritdoc/>
@@ -49,9 +52,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 				CoreSchema.TextTrail
 			);
 			PackRat<Code> codePackRat = PiedPiper.GetPackRat<Code>(CoreSchema.Code);
+			PackRat<Guid> guidPackRat = PiedPiper.GetPackRat<Guid>(CoreSchema.Guid);
 			TextTrail storyId = trailPackRat.UnpackModel(stream);
 			Code token = codePackRat.UnpackModel(stream);
-			return new ChronicleStoryDefinition(storyId, token);
+			Guid schemaId = guidPackRat.UnpackModel(stream);
+			return new ChronicleStoryDefinition(storyId, token, schemaId);
 		}
 		#endregion
 	}

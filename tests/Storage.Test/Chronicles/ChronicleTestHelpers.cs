@@ -92,8 +92,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 		{
 			return new ChronicleStoryDefinition[]
 			{
-				new ChronicleStoryDefinition(GameId, GameToken),
-				new ChronicleStoryDefinition(CrowdId, CrowdToken)
+				new ChronicleStoryDefinition(GameId, GameToken, new Guid(MutablePayloadSchemaId)),
+				new ChronicleStoryDefinition(CrowdId, CrowdToken, new Guid(MutablePayloadSchemaId))
 			};
 		}
 

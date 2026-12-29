@@ -103,10 +103,10 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			{
 				long tail = await log.GetCommittedBitLengthAsync();
 				ChronicleDraft draft = chronicle.CreateDraft();
-				draft.GetDraftScribe<bool>(
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				Assert.Equal(tail, await log.GetCommittedBitLengthAsync());
 			}
 		}
@@ -139,11 +139,17 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				);
 
 				ChronicleDraft zeroBit = chronicle.CreateDraft();
+				TextTrail zeroBitStoryId = new TextTrail("Football", "ZeroBit");
+				zeroBit.DefineToken(
+					zeroBitStoryId,
+					new Code("00001010"),
+					new Guid(ChronicleTestHelpers.ZeroBitSchemaId)
+				);
 				Assert.Throws<ChronicleZeroBitScribbleException>(
 					() =>
 					{
 						zeroBit.GetDraftScribe<int>(
-							ChronicleTestHelpers.GameId,
+							zeroBitStoryId,
 							ChronicleTestHelpers.ZeroBitSchemaId
 						).Scribble(1);
 					}
@@ -171,10 +177,10 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			))
 			{
 				ChronicleDraft draft = chronicle.CreateDraft();
-				draft.GetDraftScribe<bool>(
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				await draft.PublishAsync();
 				await Assert.ThrowsAsync<ChronicleDraftSubmittedException>(
 					async () =>
@@ -204,29 +210,35 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			))
 			{
 				ChronicleDraft draft = chronicle.CreateDraft();
+				TextTrail throwingStoryId = new TextTrail("Football", "Throwing");
+				draft.DefineToken(
+					throwingStoryId,
+					new Code("00001010"),
+					new Guid(ChronicleTestHelpers.ThrowingSchemaId)
+				);
 				Assert.Throws<InvalidOperationException>(
 					() =>
 					{
 						draft.GetDraftScribe<int>(
-							ChronicleTestHelpers.GameId,
+							throwingStoryId,
 							ChronicleTestHelpers.ThrowingSchemaId
 						).Scribble(1);
 					}
 				);
 
-				draft.GetDraftScribe<bool>(
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(false);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(0));
 				await draft.PublishAsync();
 
-				await using(IStoryteller<bool> teller =
-					await chronicle.GetStorytellerAsync<bool>(
+				await using(IStoryteller<MutablePayload> teller =
+					await chronicle.GetStorytellerAsync<MutablePayload>(
 						ChronicleTestHelpers.GameId,
-						CoreSchema.Boolean
+						ChronicleTestHelpers.MutablePayloadSchemaId
 					))
 				{
-					Assert.False(await teller.TellAsync());
+					Assert.Equal(0, (await teller.TellAsync()).Value);
 					Assert.False(await teller.HasScribbleForMeAsync());
 				}
 			}
@@ -251,15 +263,15 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			))
 			{
 				ChronicleDraft first = chronicle.CreateDraft();
-				first.GetDraftScribe<bool>(
+				first.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				ChronicleDraft second = chronicle.CreateDraft();
-				second.GetDraftScribe<bool>(
+				second.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.CrowdId,
-					CoreSchema.Boolean
-				).Scribble(false);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(0));
 
 				Task<ChronicleBookmark> firstPublish = first.PublishAsync().AsTask();
 				Task<ChronicleBookmark> secondPublish = second.PublishAsync().AsTask();
@@ -307,15 +319,15 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			{
 				ChronicleBookmark bookmarkB = await chronicle.GetTailBookmarkAsync();
 				ChronicleDraft first = chronicle.CreateDraft();
-				first.GetDraftScribe<bool>(
+				first.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				ChronicleDraft second = chronicle.CreateDraft();
-				second.GetDraftScribe<bool>(
+				second.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(false);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(0));
 
 				Task<ChronicleBookmark> firstPublish = first.PublishAsync(bookmarkB).AsTask();
 				Task<ChronicleBookmark> secondPublish = second.PublishAsync(bookmarkB).AsTask();
@@ -366,18 +378,18 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			{
 				ChronicleBookmark bookmarkB = await chronicle.GetTailBookmarkAsync();
 				ChronicleDraft unrelated = chronicle.CreateDraft();
-				unrelated.GetDraftScribe<bool>(
+				unrelated.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.CrowdId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				await unrelated.PublishAsync();
 
 				long tail = await log.GetCommittedBitLengthAsync();
 				ChronicleDraft stale = chronicle.CreateDraft();
-				stale.GetDraftScribe<bool>(
+				stale.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				await Assert.ThrowsAsync<ChronicleBookmarkConflictException>(
 					async () =>
 					{
@@ -421,7 +433,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				ChronicleDraft draft = second.CreateDraft();
 				draft.DefineToken(
 					ChronicleTestHelpers.GameId,
-					ChronicleTestHelpers.GameToken
+					ChronicleTestHelpers.GameToken,
+					new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 				);
 				await Assert.ThrowsAsync<ChronicleInvalidBookmarkException>(
 					async () =>
