@@ -99,6 +99,69 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				);
 			}
 		}
+
+		[Fact]
+		public async Task ReadWithinTheFinishedPortionIgnoresTheManifestOnlyTail()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				// Capacity 100001 with 32769 committed bits leaves exactly one bit of open
+				// block in the manifest tail, past the 32768-bit finished (file-backed) length.
+				ILog log = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, 100001, new Code(0));
+				Random random = new Random(100001);
+				byte[] bytes = new byte[(32769 / 8) + 1];
+				random.NextBytes(bytes);
+				Code content = new Code(bytes, 32769);
+
+				await using(ILogWriter writer = await log.OpenWriterAsync(new Code(0)))
+					Assert.Equal(32769, await writer.AppendAsync(content));
+
+				ILogReplica replica = ((LogHandle)log).Replica;
+				Code finished = await replica.ReadExactlyAsync(0, 32768);
+				for(int i = 0; i < 32768; ++i)
+					Assert.Equal(content[i], finished[i]);
+			}
+		}
+
+		[Fact]
+		public async Task DisposeWaitsForAnInFlightAppendBeforeReleasingTheRoot()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, 8, new Code(0));
+				ILogWriter writer = await log.OpenWriterAsync(new Code(0));
+				DiskLogStore store = ((DiskLogReplica)((LogHandle)log).Replica).Store;
+
+				TaskCompletionSource<bool> reached = new TaskCompletionSource<bool>(
+					TaskCreationOptions.RunContinuationsAsynchronously
+				);
+				TaskCompletionSource<bool> release = new TaskCompletionSource<bool>(
+					TaskCreationOptions.RunContinuationsAsynchronously
+				);
+				store.AfterAppendAcceptedBeforeWrite = delegate
+				{
+					reached.TrySetResult(true);
+					release.Task.GetAwaiter().GetResult();
+				};
+
+				Task<long> appendTask = Task.Run(() => writer.AppendAsync(new Code("111")).AsTask());
+				await reached.Task;
+
+				Task disposeTask = Task.Run(() => harness.Provider.Dispose());
+				await Task.Delay(50);
+				Assert.False(disposeTask.IsCompleted);
+
+				release.TrySetResult(true);
+				await Assert.ThrowsAsync<LogStaleSessionException>(async () => await appendTask);
+				await disposeTask;
+
+				using(DiskLogProvider reopenedProvider = new DiskLogProvider(harness.RootDirectory))
+				{
+					ILog reopened = await reopenedProvider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+					Assert.Equal(0, await reopened.GetCommittedBitLengthAsync());
+				}
+			}
+		}
 		#endregion
 
 		#region private functions

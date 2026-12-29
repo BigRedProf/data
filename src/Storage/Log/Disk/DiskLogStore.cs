@@ -27,6 +27,12 @@ namespace BigRedProf.Data.Storage.Log
 		/// and before segment files are read.
 		/// </summary>
 		internal Action? AfterReadLengthSnapshot;
+
+		/// <summary>
+		/// Test seam invoked after an append passes its closed check and before it
+		/// writes segment bytes.
+		/// </summary>
+		internal Action? AfterAppendAcceptedBeforeWrite;
 		private long _committedBitLength;
 		private Code _tail;
 		private Guid _activeSessionId;
@@ -272,6 +278,10 @@ namespace BigRedProf.Data.Storage.Log
 					previousLength = _committedBitLength;
 					previousTail = _tail;
 				}
+
+				Action? pause = AfterAppendAcceptedBeforeWrite;
+				if(pause != null)
+					pause();
 
 				long endOffset = LogSegmentMath.AddBitCount(previousLength, content.Length);
 				Code newTail;
@@ -549,7 +559,9 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
-		/// Fences the store closed under <c>_gate</c> and returns waiters to wake later.
+		/// Fences the store closed and returns waiters to wake later. Blocks until an append
+		/// that already passed the closed check finishes writing its segment bytes, so a
+		/// caller that releases this storage to a successor never races a straggling write.
 		/// </summary>
 		/// <returns>The waiters that must be completed after the store is fenced.</returns>
 		internal List<Waiter> FenceClosed()
@@ -561,6 +573,17 @@ namespace BigRedProf.Data.Storage.Log
 
 				_closed = true;
 				_activeSessionId = Guid.Empty;
+			}
+
+			// Append acquires _writeGate before _gate, so this must not be nested inside
+			// a _gate lock: doing so would deadlock against an append holding _writeGate
+			// while waiting for _gate.
+			lock(_writeGate)
+			{
+			}
+
+			lock(_gate)
+			{
 				List<Waiter> waiters = new List<Waiter>(_waiters);
 				_waiters.Clear();
 				return waiters;
@@ -873,12 +896,26 @@ namespace BigRedProf.Data.Storage.Log
 		{
 			long finishedLength = committedBitLength - tail.Length;
 			long endOffset = bitOffset + bitCount;
-			if(bitCount <= 0 || bitOffset < 0 || endOffset > committedBitLength || endOffset <= finishedLength)
+			if(bitCount <= 0 || bitOffset < 0 || endOffset > committedBitLength)
 			{
 				return DiskLogBitStorage.ReadExactly(
 					_logDirectory,
 					_definition.SegmentCapacityBits,
 					committedBitLength,
+					bitOffset,
+					bitCount
+				);
+			}
+
+			// The manifest-only tail is not on disk. A read that never touches it must be
+			// fenced at the finished length, not the committed length, or a valid read can
+			// find segment files shorter than a committed length that includes the tail.
+			if(endOffset <= finishedLength)
+			{
+				return DiskLogBitStorage.ReadExactly(
+					_logDirectory,
+					_definition.SegmentCapacityBits,
+					finishedLength,
 					bitOffset,
 					bitCount
 				);
