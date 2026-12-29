@@ -14,6 +14,7 @@ namespace BigRedProf.Data.Storage.Log
 		private static readonly byte[] DefinitionMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'D' };
 		private static readonly byte[] ManifestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'M' };
 		private static readonly byte[] DigestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'G' };
+		private static readonly byte[] SegmentChecksumMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'C' };
 		private const int FormatVersion = 4;
 		private const int Sha256DigestByteCount = 32;
 		#endregion
@@ -233,6 +234,65 @@ namespace BigRedProf.Data.Storage.Log
 				Multihash head = ReadDigest(stream);
 				RequireEnd(stream, "digest");
 				return new SegmentDigests(segmentNumber, content, parent, head);
+			}
+		}
+
+		/// <summary>
+		/// Encodes the automatic content checksum captured the instant a segment seals.
+		/// Distinct from <see cref="EncodeDigests"/>, which stores opt-in replication
+		/// evidence; this record exists purely so a later read can re-verify a sealed
+		/// segment it has not yet checked in this incarnation.
+		/// </summary>
+		/// <param name="segmentNumber">The zero-based sealed segment number.</param>
+		/// <param name="checksum">The segment's content checksum. Must not be null.</param>
+		/// <returns>The encoded bytes.</returns>
+		public static byte[] EncodeSegmentChecksum(
+			long segmentNumber,
+			Multihash checksum
+		)
+		{
+			if(checksum == null)
+				throw new ArgumentNullException(nameof(checksum));
+
+			using(MemoryStream stream = new MemoryStream())
+			{
+				WriteBytes(stream, SegmentChecksumMagic);
+				WriteInt32(stream, FormatVersion);
+				WriteInt64(stream, segmentNumber);
+				WriteDigest(stream, checksum);
+				return Seal(stream);
+			}
+		}
+
+		/// <summary>
+		/// Decodes an automatic sealed-segment checksum record.
+		/// </summary>
+		/// <param name="bytes">The encoded bytes. Must not be null.</param>
+		/// <param name="expectedSegmentNumber">The segment number the file must name.</param>
+		/// <returns>The segment's content checksum.</returns>
+		public static Multihash DecodeSegmentChecksum(
+			byte[] bytes,
+			long expectedSegmentNumber
+		)
+		{
+			if(bytes == null)
+				throw new ArgumentNullException(nameof(bytes));
+
+			using(MemoryStream stream = Unseal(bytes))
+			{
+				RequireMagic(stream, SegmentChecksumMagic, "sealed segment checksum");
+				RequireVersion(stream, "sealed segment checksum");
+				long segmentNumber = ReadInt64(stream);
+				if(segmentNumber != expectedSegmentNumber)
+				{
+					throw new LogCorruptStorageException(
+						"The stored sealed segment checksum record names a different segment."
+					);
+				}
+
+				Multihash checksum = ReadDigest(stream);
+				RequireEnd(stream, "sealed segment checksum");
+				return checksum;
 			}
 		}
 		#endregion
