@@ -323,6 +323,12 @@ namespace BigRedProf.Data.Storage.Chronicles
 			).ConfigureAwait(false);
 			try
 			{
+				// A prior writer may have committed and released between the
+				// reader replay above and acquiring exclusive writer authority
+				// here. Catch up now, while _writer is still null, so the
+				// transaction offset, token table, and media ledger reflect
+				// everything committed before this writer takes over.
+				await chronicle.CatchUpCommittedAsync(cancellationToken).ConfigureAwait(false);
 				IScribe<ChronicleTransaction> scribe =
 					chronicle._story.GetScribe<ChronicleTransaction>(
 						writer,
