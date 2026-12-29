@@ -8,6 +8,21 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 {
 	public class DiskLogTailTests
 	{
+		#region private fields
+		// A fixed repeating pattern stands in for "arbitrary" append content. Per
+		// CODING_GUIDELINES.md ("never use randomness in unit tests; always use
+		// deterministic values"), bytes are tiled from this constant instead of a
+		// seeded Random.
+		private static readonly byte[] _contentPattern = new byte[]
+		{
+			0xA5, 0x3C, 0xF0, 0x0F, 0x99, 0x66, 0x12, 0xED
+		};
+
+		// A single fixed byte stands in for leftover write debris; it only needs to
+		// differ from _contentPattern so a mismatch is easy to recognize.
+		private const byte _debrisByte = 0xCC;
+		#endregion
+
 		#region unit tests
 		[Theory]
 		[InlineData(7)]
@@ -17,38 +32,59 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 		[InlineData(100001)]
 		public async Task ReopenAfterEveryAppendMatchesTheModelDespiteCrashDebris(long segmentCapacityBits)
 		{
-			Random random = new Random((int)segmentCapacityBits);
-			int largest = segmentCapacityBits == 7 ? 40 : 90000;
+			// Fixed, explicit append lengths (bits) replacing a randomized sweep, chosen
+			// to land below, at, and above DiskLogLayout.BlockBits (32768) -- the
+			// finished-block boundary -- once and twice over, plus small and near-capacity
+			// sizes. The tiny capacity (7 bits) can't hold most of these, so it gets its
+			// own small, explicit list of capacity-relative sizes instead.
+			long[] appendLengthsInBits = segmentCapacityBits == 7
+				? new long[] { 1, 3, 6, 7, 8, 14, 15, 17, 21, 28, 35, 39 }
+				: new long[]
+				{
+					1, 100, 4095,
+					DiskLogLayout.BlockBits - 1, DiskLogLayout.BlockBits, DiskLogLayout.BlockBits + 1,
+					(2 * DiskLogLayout.BlockBits) - 1, 2 * DiskLogLayout.BlockBits, (2 * DiskLogLayout.BlockBits) + 1,
+					12345, 45000, 89999
+				};
+
 			LogBitBuffer model = new LogBitBuffer();
 			using(DiskLogTestHarness harness = new DiskLogTestHarness())
 			{
 				ILog log = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, segmentCapacityBits, new Code(0));
-				for(int round = 0; round < 12; ++round)
+				int lengthIndex = 0;
+				for(int round = 0; round < 4; ++round)
 				{
 					await using(ILogWriter writer = await log.OpenWriterAsync(new Code(0)))
 					{
 						for(int i = 0; i < 3; ++i)
 						{
-							byte[] bytes = new byte[(largest / 8) + 1];
-							random.NextBytes(bytes);
-							Code content = new Code(bytes, random.Next(1, largest));
+							long contentLength = appendLengthsInBits[lengthIndex++];
+							byte[] bytes = BuildPatternBytes(_contentPattern, (int)(contentLength / 8) + 1);
+							Code content = new Code(bytes, (int)contentLength);
 							model.Append(content);
 							Assert.Equal(model.Length, await writer.AppendAsync(content));
 						}
 					}
 
-					LeaveDebris(harness.GetLogDirectory(LogTestHelpers.PrimaryLogId), model.Length, segmentCapacityBits, random);
+					LeaveDebris(harness.GetLogDirectory(LogTestHelpers.PrimaryLogId), model.Length, segmentCapacityBits);
 					harness.Reopen();
 					log = await harness.Provider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
 					Assert.Equal(model.Length, await log.GetCommittedBitLengthAsync());
 					ILogReplica replica = ((LogHandle)log).Replica;
 					Assert.True(model.Read(0, (int)model.Length) == await replica.ReadExactlyAsync(0, (int)model.Length));
-					for(int i = 0; i < 10; ++i)
+
+					// Explicit boundary reads (first bit, last bit, first half, second
+					// half) replace a randomized sweep of partial reads.
+					int length = (int)model.Length;
+					(int start, int count)[] boundaryReads = new (int start, int count)[]
 					{
-						int start = random.Next((int)model.Length);
-						int count = random.Next(1, (int)model.Length - start + 1);
+						(0, 1),
+						(length - 1, 1),
+						(0, length / 2),
+						(length / 2, length - (length / 2))
+					};
+					foreach((int start, int count) in boundaryReads)
 						Assert.True(model.Read(start, count) == await replica.ReadExactlyAsync(start, count));
-					}
 				}
 			}
 		}
@@ -108,9 +144,7 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				// Capacity 100001 with 32769 committed bits leaves exactly one bit of open
 				// block in the manifest tail, past the 32768-bit finished (file-backed) length.
 				ILog log = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, 100001, new Code(0));
-				Random random = new Random(100001);
-				byte[] bytes = new byte[(32769 / 8) + 1];
-				random.NextBytes(bytes);
+				byte[] bytes = BuildPatternBytes(_contentPattern, (32769 / 8) + 1);
 				Code content = new Code(bytes, 32769);
 
 				await using(ILogWriter writer = await log.OpenWriterAsync(new Code(0)))
@@ -288,13 +322,21 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 		#endregion
 
 		#region private functions
-		private static void LeaveDebris(string logDirectory, long length, long segmentCapacityBits, Random random)
+		private static byte[] BuildPatternBytes(byte[] pattern, int byteCount)
+		{
+			byte[] bytes = new byte[byteCount];
+			for(int i = 0; i < byteCount; ++i)
+				bytes[i] = pattern[i % pattern.Length];
+			return bytes;
+		}
+
+		private static void LeaveDebris(string logDirectory, long length, long segmentCapacityBits)
 		{
 			// What a writer killed between its block writes and its manifest commit leaves behind.
 			long position = length % segmentCapacityBits;
 			long finished = position - (position % DiskLogLayout.BlockBits);
 			byte[] debris = new byte[5000];
-			random.NextBytes(debris);
+			Array.Fill(debris, _debrisByte);
 			using(FileStream stream = new FileStream(
 				DiskLogLayout.GetSegmentPath(logDirectory, length / segmentCapacityBits),
 				FileMode.OpenOrCreate
