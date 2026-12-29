@@ -30,6 +30,12 @@ bld/
 [Oo]bj/
 [Ll]og/
 [Ll]ogs/
+# Keep the Expedition Log source trees visible. The Visual Studio ignore above
+# matches any directory named Log, including src/Storage/Log and tests/Storage.Test/Log.
+!src/Storage/Log/
+!src/Storage/Log/**
+!tests/Storage.Test/Log/
+!tests/Storage.Test/Log/**
 
 # Visual Studio 2015/2017 cache/options directory
 .vs/
