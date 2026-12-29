@@ -162,6 +162,55 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				}
 			}
 		}
+
+		[Fact]
+		public async Task DestroyWaitsForAnInFlightAppendBeforeTheLogCanBeRecreated()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, 8, new Code(0));
+				ILogWriter writer = await log.OpenWriterAsync(new Code(0));
+				ILogReplica replica = ((LogHandle)log).Replica;
+				DiskLogStore store = ((DiskLogReplica)replica).Store;
+
+				TaskCompletionSource<bool> reached = new TaskCompletionSource<bool>(
+					TaskCreationOptions.RunContinuationsAsynchronously
+				);
+				TaskCompletionSource<bool> release = new TaskCompletionSource<bool>(
+					TaskCreationOptions.RunContinuationsAsynchronously
+				);
+				TaskCompletionSource<bool> marked = new TaskCompletionSource<bool>(
+					TaskCreationOptions.RunContinuationsAsynchronously
+				);
+				store.AfterAppendAcceptedBeforeWrite = delegate
+				{
+					reached.TrySetResult(true);
+					release.Task.GetAwaiter().GetResult();
+				};
+				store.AfterDestroyMarkedBeforeDrain = delegate
+				{
+					marked.TrySetResult(true);
+				};
+
+				Task<long> appendTask = Task.Run(() => writer.AppendAsync(new Code("111")).AsTask());
+				await reached.Task;
+
+				Task destroyTask = Task.Run(() => replica.DestroyAsync().AsTask());
+				// Destroy marks the replica destroyed (clearing the active session) before it
+				// drains the in-flight append. Waiting for that mark, rather than a fixed delay,
+				// guarantees the append's second check below observes it instead of racing a
+				// starved thread pool.
+				await marked.Task;
+				Assert.False(destroyTask.IsCompleted);
+
+				release.TrySetResult(true);
+				await Assert.ThrowsAsync<LogStaleSessionException>(async () => await appendTask);
+				await destroyTask;
+
+				ILog recreated = await harness.CreateLogAsync(LogTestHelpers.PrimaryLogId, 8, new Code(0));
+				Assert.Equal(0, await recreated.GetCommittedBitLengthAsync());
+			}
+		}
 		#endregion
 
 		#region private functions

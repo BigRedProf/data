@@ -33,6 +33,12 @@ namespace BigRedProf.Data.Storage.Log
 		/// writes segment bytes.
 		/// </summary>
 		internal Action? AfterAppendAcceptedBeforeWrite;
+
+		/// <summary>
+		/// Test seam invoked after destroy marks the replica destroyed and before it
+		/// drains in-flight segment writes.
+		/// </summary>
+		internal Action? AfterDestroyMarkedBeforeDrain;
 		private long _committedBitLength;
 		private Code _tail;
 		private Guid _activeSessionId;
@@ -454,11 +460,13 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
-		/// Destroys the replica and wakes waiters with a terminal error.
+		/// Destroys the replica and wakes waiters with a terminal error. Blocks until an
+		/// append that already passed the destroyed check finishes writing its segment
+		/// bytes, so a caller that deletes and recreates this directory under the same
+		/// log ID never races a straggling write.
 		/// </summary>
 		public void Destroy()
 		{
-			List<Waiter> waiters;
 			lock(_gate)
 			{
 				if(_closed)
@@ -467,19 +475,35 @@ namespace BigRedProf.Data.Storage.Log
 				if(_destroyed)
 					return;
 
-				string destroyedPath = DiskLogLayout.GetDestroyedPath(_logDirectory);
-				string stagingPath = Path.Combine(
-					DiskLogLayout.GetStagingDirectory(_logDirectory),
-					"destroyed-" + CreateStagingToken()
-				);
-				DiskLogLayout.WriteAllBytesFlushed(
-					stagingPath,
-					_incarnationId.ToByteArray()
-				);
-				DiskLogLayout.PublishFile(stagingPath, destroyedPath);
-
 				_destroyed = true;
 				_activeSessionId = Guid.Empty;
+			}
+
+			Action? marked = AfterDestroyMarkedBeforeDrain;
+			if(marked != null)
+				marked();
+
+			string destroyedPath = DiskLogLayout.GetDestroyedPath(_logDirectory);
+			string stagingPath = Path.Combine(
+				DiskLogLayout.GetStagingDirectory(_logDirectory),
+				"destroyed-" + CreateStagingToken()
+			);
+			DiskLogLayout.WriteAllBytesFlushed(
+				stagingPath,
+				_incarnationId.ToByteArray()
+			);
+			DiskLogLayout.PublishFile(stagingPath, destroyedPath);
+
+			// Append acquires _writeGate before _gate, so this must not be nested inside
+			// a _gate lock: doing so would deadlock against an append holding _writeGate
+			// while waiting for _gate.
+			lock(_writeGate)
+			{
+			}
+
+			List<Waiter> waiters;
+			lock(_gate)
+			{
 				waiters = new List<Waiter>(_waiters);
 				_waiters.Clear();
 			}
