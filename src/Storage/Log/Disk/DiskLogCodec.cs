@@ -14,7 +14,7 @@ namespace BigRedProf.Data.Storage.Log
 		private static readonly byte[] DefinitionMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'D' };
 		private static readonly byte[] ManifestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'M' };
 		private static readonly byte[] DigestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'G' };
-		private const int FormatVersion = 2;
+		private const int FormatVersion = 3;
 		private const int Sha256DigestByteCount = 32;
 		#endregion
 
@@ -90,18 +90,23 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="committedBitLength">The committed length.</param>
 		/// <param name="writerToken">The current writer token. Must not be null.</param>
 		/// <param name="tail">The committed bits of the unfinished block. Must not be null.</param>
+		/// <param name="openSegmentChecksum">The checksum of the committed bytes in the
+		/// currently open segment. Must not be null.</param>
 		/// <returns>The encoded bytes.</returns>
 		public static byte[] EncodeManifest(
 			Guid incarnationId,
 			long committedBitLength,
 			Code writerToken,
-			Code tail
+			Code tail,
+			Multihash openSegmentChecksum
 		)
 		{
 			if(writerToken == null)
 				throw new ArgumentNullException(nameof(writerToken));
 			if(tail == null)
 				throw new ArgumentNullException(nameof(tail));
+			if(openSegmentChecksum == null)
+				throw new ArgumentNullException(nameof(openSegmentChecksum));
 			if(committedBitLength < 0)
 			{
 				throw new LogInvalidRangeException(
@@ -117,6 +122,7 @@ namespace BigRedProf.Data.Storage.Log
 				WriteInt64(stream, committedBitLength);
 				WriteCode(stream, writerToken);
 				WriteCode(stream, tail);
+				WriteDigest(stream, openSegmentChecksum);
 				return Seal(stream);
 			}
 		}
@@ -128,12 +134,15 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="incarnationId">The decoded incarnation.</param>
 		/// <param name="committedBitLength">The decoded committed length.</param>
 		/// <param name="tail">The decoded bits of the unfinished block.</param>
+		/// <param name="openSegmentChecksum">The decoded checksum of the committed bytes
+		/// in the currently open segment.</param>
 		/// <returns>The writer token.</returns>
 		public static Code DecodeManifest(
 			byte[] bytes,
 			out Guid incarnationId,
 			out long committedBitLength,
-			out Code tail
+			out Code tail,
+			out Multihash openSegmentChecksum
 		)
 		{
 			if(bytes == null)
@@ -154,6 +163,7 @@ namespace BigRedProf.Data.Storage.Log
 
 				Code writerToken = ReadCode(stream);
 				tail = ReadCode(stream);
+				openSegmentChecksum = ReadDigest(stream);
 				RequireEnd(stream, "manifest");
 				return writerToken;
 			}

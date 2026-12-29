@@ -1,3 +1,4 @@
+using BigRedProf.Data.Core;
 using BigRedProf.Data.Storage.Vault;
 using Xunit;
 
@@ -147,21 +148,58 @@ namespace BigRedProf.Data.StorageTest
 			}
 		}
 
+		// Unlike MemoryVaultProvider (see VaultProviderConformance.AssertDamagedContentIsNotVerified
+		// and AssertCorruptDuplicateLeavesDamagedEntry), DiskVaultProvider.Retrieve re-hashes
+		// committed content on every read, so damaged content throws here instead of letting
+		// Vault.Verify discover the mismatch quietly. See data#166.
 		[Fact]
-		public void V11_DamagedContentIsNotVerified()
+		public void V11_DamagedContentThrowsIntegrityExceptionOnRetrieve()
 		{
 			using (DiskVaultConformanceHarness harness = new DiskVaultConformanceHarness())
 			{
-				VaultProviderConformance.AssertDamagedContentIsNotVerified(harness);
+				Vault vault = harness.Vault;
+				Code original = new Code("10110011");
+				Multihash id = vault.Deposit(original);
+
+				byte[] damaged = VaultBitTransfer.PackCode(original);
+				damaged[0] ^= 0x01;
+				harness.DamageStoredContent(id, damaged, original.Length);
+
+				Assert.True(vault.Exists(id));
+				Assert.Throws<VaultIntegrityException>(
+					delegate()
+					{
+						vault.Verify(id);
+					}
+				);
 			}
 		}
 
 		[Fact]
-		public void V11_CorruptDuplicateLeavesDamagedEntry()
+		public void V11_CorruptDuplicateLeavesDamagedEntryThatThrowsOnRetrieve()
 		{
 			using (DiskVaultConformanceHarness harness = new DiskVaultConformanceHarness())
 			{
-				VaultProviderConformance.AssertCorruptDuplicateLeavesDamagedEntry(harness);
+				Vault vault = harness.Vault;
+				Code original = new Code("10110011");
+				Multihash id = vault.Deposit(original);
+
+				byte[] damaged = new byte[] { 0x00 };
+				harness.DamageStoredContent(id, damaged, original.Length);
+
+				Assert.Throws<VaultIntegrityException>(
+					delegate()
+					{
+						vault.Deposit(original, id);
+					}
+				);
+				Assert.True(vault.Exists(id));
+				Assert.Throws<VaultIntegrityException>(
+					delegate()
+					{
+						vault.Verify(id);
+					}
+				);
 			}
 		}
 

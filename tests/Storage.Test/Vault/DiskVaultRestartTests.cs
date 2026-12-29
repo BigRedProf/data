@@ -47,6 +47,29 @@ namespace BigRedProf.Data.StorageTest
 		}
 
 		[Fact]
+		public void Retrieve_RehashesOnRead_AndThrowsOnAFlippedByte()
+		{
+			using (DiskVaultConformanceHarness harness = new DiskVaultConformanceHarness())
+			{
+				Vault vault = harness.Vault;
+				Code original = new Code("10110011");
+				Multihash id = vault.Deposit(original);
+
+				byte[] damaged = VaultBitTransfer.PackCode(original);
+				damaged[0] ^= 0x01;
+				harness.DamageStoredContent(id, damaged, original.Length);
+
+				VaultIntegrityException exception = Assert.Throws<VaultIntegrityException>(
+					delegate()
+					{
+						vault.Retrieve(id);
+					}
+				);
+				Assert.Contains("multihash", exception.Message);
+			}
+		}
+
+		[Fact]
 		public void Crash_MidStaging_LeavesNoVisibleCodeAfterReopen()
 		{
 			using (DiskVaultConformanceHarness harness = new DiskVaultConformanceHarness())

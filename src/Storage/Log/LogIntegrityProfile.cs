@@ -24,6 +24,7 @@ namespace BigRedProf.Data.Storage.Log
 		private const byte ContentTag = 0x01;
 		private const byte HeadTag = 0x02;
 		private const byte BookmarkTag = 0x03;
+		private const byte OpenSegmentTag = 0x04;
 		#endregion
 
 		#region functions
@@ -105,6 +106,49 @@ namespace BigRedProf.Data.Storage.Log
 				AppendBytes(sha256, new byte[] { ContentTag });
 				AppendBytes(sha256, EncodeUnsignedBigEndian(segmentCapacityBits));
 				AppendPackedBits(sha256, 0, segmentCapacityBits, readBits);
+				return Finish(sha256);
+			}
+		}
+
+		/// <summary>
+		/// Computes the checksum of the committed bytes in the currently open (unsealed)
+		/// segment, so corruption there is detectable before the segment seals and
+		/// becomes eligible for <see cref="ComputeSegmentContent(long, Code)"/>.
+		/// </summary>
+		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
+		/// <param name="finishedBitsInSegment">The finished bit count within the open segment.</param>
+		/// <param name="readBits">A reader for ranges within the open segment. Must not be null.</param>
+		/// <returns>The open-segment checksum.</returns>
+		internal static Multihash ComputeOpenSegmentChecksum(
+			long segmentCapacityBits,
+			long finishedBitsInSegment,
+			Func<long, int, Code> readBits
+		)
+		{
+			if(readBits == null)
+				throw new ArgumentNullException(nameof(readBits));
+			if(segmentCapacityBits <= 0)
+			{
+				throw new ArgumentOutOfRangeException(
+					nameof(segmentCapacityBits),
+					"Segment capacity must be a positive bit count."
+				);
+			}
+
+			if(finishedBitsInSegment < 0)
+			{
+				throw new ArgumentOutOfRangeException(
+					nameof(finishedBitsInSegment),
+					"Finished bits cannot be negative."
+				);
+			}
+
+			using(SHA256 sha256 = SHA256.Create())
+			{
+				AppendBytes(sha256, new byte[] { OpenSegmentTag });
+				AppendBytes(sha256, EncodeUnsignedBigEndian(segmentCapacityBits));
+				AppendPackedBits(sha256, 0, finishedBitsInSegment, readBits);
+				AppendBytes(sha256, EncodeUnsignedBigEndian(finishedBitsInSegment));
 				return Finish(sha256);
 			}
 		}

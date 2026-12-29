@@ -141,6 +141,67 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 		}
 
 		[Fact]
+		public async Task SingleBitFlipAnywhereInTheOpenSegmentsCommittedRangeIsDetectedOnReopen()
+		{
+			// Two blocks per segment so a full finished block lands in a segment that
+			// is still open (committed length 1 block < capacity 2 blocks). A tiny,
+			// test-convention capacity (as other recovery tests use) can never exercise
+			// this: a block only finishes when it is full or its segment is, so below
+			// DiskLogLayout.BlockBits every mid-segment byte stays manifest-only tail.
+			const long segmentCapacityBits = 2 * DiskLogLayout.BlockBits;
+			byte[] contentPattern = new byte[] { 0xA5, 0x3C, 0xF0, 0x0F, 0x99, 0x66, 0x12, 0xED };
+			byte[] contentBytes = new byte[DiskLogLayout.BlockBits / 8];
+			for(int i = 0; i < contentBytes.Length; ++i)
+				contentBytes[i] = contentPattern[i % contentPattern.Length];
+			Code content = new Code(contentBytes, (int)DiskLogLayout.BlockBits);
+
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					segmentCapacityBits,
+					LogTestHelpers.EmptyToken()
+				);
+
+				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					await writer.AppendAsync(content);
+				}
+
+				string segmentPath = DiskLogLayout.GetSegmentPath(
+					harness.GetLogDirectory(LogTestHelpers.PrimaryLogId),
+					0
+				);
+				byte[] committedBytes = File.ReadAllBytes(segmentPath);
+				Assert.Equal(contentBytes.Length, committedBytes.Length);
+
+				int[] flippedByteOffsets = new int[]
+				{
+					0, 1, 7, 511, 512, 2047, 2048, 3583, 4094, 4095
+				};
+				foreach(int byteOffset in flippedByteOffsets)
+				{
+					byte[] flipped = (byte[])committedBytes.Clone();
+					flipped[byteOffset] ^= 0x01;
+					File.WriteAllBytes(segmentPath, flipped);
+
+					harness.Reopen();
+					await Assert.ThrowsAsync<LogCorruptStorageException>(
+						async () =>
+						{
+							await harness.Provider.OpenAsync(LogTestHelpers.PrimaryLogId);
+						}
+					);
+				}
+
+				File.WriteAllBytes(segmentPath, committedBytes);
+				harness.Reopen();
+				ILog reopened = await harness.Provider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+				Assert.Equal(DiskLogLayout.BlockBits, await reopened.GetCommittedBitLengthAsync());
+			}
+		}
+
+		[Fact]
 		public async Task TruncatedCommittedSegmentIsReportedWithoutInventingZeros()
 		{
 			using(DiskLogTestHarness harness = new DiskLogTestHarness())
@@ -169,6 +230,41 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 						await harness.Provider.OpenAsync(LogTestHelpers.PrimaryLogId);
 					}
 				);
+			}
+		}
+
+		[Fact]
+		public async Task CorruptStorageExceptionNamesTheLogIdAndFilePath()
+		{
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					8,
+					LogTestHelpers.EmptyToken()
+				);
+
+				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					await writer.AppendAsync(new Code("101"));
+				}
+
+				string logDirectory = harness.GetLogDirectory(LogTestHelpers.PrimaryLogId);
+				string manifestPath = DiskLogLayout.GetManifestPath(logDirectory);
+				byte[] manifestBytes = File.ReadAllBytes(manifestPath);
+				manifestBytes[0] ^= 0xFF;
+				File.WriteAllBytes(manifestPath, manifestBytes);
+
+				harness.Reopen();
+				LogCorruptStorageException exception = await Assert.ThrowsAsync<LogCorruptStorageException>(
+					async () =>
+					{
+						await harness.Provider.OpenAsync(LogTestHelpers.PrimaryLogId);
+					}
+				);
+
+				Assert.Contains(LogTestHelpers.PrimaryLogId.ToString("N"), exception.Message);
+				Assert.Contains(manifestPath, exception.Message);
 			}
 		}
 		#endregion
