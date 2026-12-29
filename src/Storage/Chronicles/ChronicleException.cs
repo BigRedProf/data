@@ -350,8 +350,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// A caller's schema disagrees with the one recorded in the Story's definition.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleSchemaMismatchException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleSchemaMismatchException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
