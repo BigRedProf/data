@@ -61,6 +61,7 @@ namespace BigRedProf.Data.Storage.Log
 		internal Action? BeforePublishDestroyedMarker;
 		private long _committedBitLength;
 		private Code _tail;
+		private Multihash _openSegmentChecksum;
 		private Guid _activeSessionId;
 		private int _nextSessionNumber;
 		private LifecycleState _state;
@@ -76,6 +77,8 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="writerToken">The recovered writer token. Must not be null.</param>
 		/// <param name="committedBitLength">The recovered committed length.</param>
 		/// <param name="tail">The recovered bits of the unfinished block. Must not be null.</param>
+		/// <param name="openSegmentChecksum">The verified checksum of the committed bytes
+		/// in the currently open segment. Must not be null.</param>
 		/// <param name="faultHook">The fault hook. Must not be null.</param>
 		public DiskLogStore(
 			string logDirectory,
@@ -84,6 +87,7 @@ namespace BigRedProf.Data.Storage.Log
 			Code writerToken,
 			long committedBitLength,
 			Code tail,
+			Multihash openSegmentChecksum,
 			ILogFaultHook faultHook
 		)
 		{
@@ -97,6 +101,8 @@ namespace BigRedProf.Data.Storage.Log
 				throw new ArgumentNullException(nameof(faultHook));
 			if(tail == null)
 				throw new ArgumentNullException(nameof(tail));
+			if(openSegmentChecksum == null)
+				throw new ArgumentNullException(nameof(openSegmentChecksum));
 			_gate = new object();
 			_writeGate = new object();
 			_lifecycleGate = new object();
@@ -108,6 +114,7 @@ namespace BigRedProf.Data.Storage.Log
 			_writerToken = writerToken;
 			_committedBitLength = committedBitLength;
 			_tail = tail;
+			_openSegmentChecksum = openSegmentChecksum;
 			_activeSessionId = Guid.Empty;
 			_nextSessionNumber = 1;
 			_state = DiskLogLayout.FileExists(DiskLogLayout.GetDestroyedPath(logDirectory))
@@ -299,11 +306,13 @@ namespace BigRedProf.Data.Storage.Log
 			{
 				long previousLength;
 				Code previousTail;
+				Multihash previousOpenSegmentChecksum;
 				lock(_gate)
 				{
 					ThrowIfAppendRejected(sessionId, expectedWriterToken, expectedBitOffset);
 					previousLength = _committedBitLength;
 					previousTail = _tail;
+					previousOpenSegmentChecksum = _openSegmentChecksum;
 				}
 
 				Action? pause = AfterAppendAcceptedBeforeWrite;
@@ -312,9 +321,34 @@ namespace BigRedProf.Data.Storage.Log
 
 				long endOffset = LogSegmentMath.AddBitCount(previousLength, content.Length);
 				Code newTail;
+				Multihash newOpenSegmentChecksum;
 				try
 				{
+					// The bytes already committed to the open segment are not rewritten by this
+					// append (it only writes past them), so a bit flipped there while the store
+					// stayed open would otherwise go unnoticed: the recompute below just hashes
+					// whatever is on disk now and happily publishes a new checksum over the
+					// damaged prefix. Re-verify that prefix against the checksum already on
+					// record before trusting it as part of the new one.
+					long previousFinishedLength = GetFinishedLength(previousLength, _definition.SegmentCapacityBits);
+					Multihash actualPreviousChecksum = ComputeOpenSegmentChecksum(previousFinishedLength);
+					if(actualPreviousChecksum != previousOpenSegmentChecksum)
+					{
+						throw DescribeCorruptStorage(
+							_logDirectory,
+							DiskLogLayout.GetSegmentPath(
+								_logDirectory,
+								LogSegmentMath.GetSealedSegmentCount(previousFinishedLength, _definition.SegmentCapacityBits)
+							),
+							new LogCorruptStorageException(
+								"The committed bytes in the open segment do not match the stored checksum."
+							)
+						);
+					}
+
 					newTail = WriteFinishedBlocks(previousLength, previousTail, endOffset, content);
+					long finishedLength = GetFinishedLength(endOffset, _definition.SegmentCapacityBits);
+					newOpenSegmentChecksum = ComputeOpenSegmentChecksum(finishedLength);
 				}
 				catch(Exception exception)
 				{
@@ -331,9 +365,10 @@ namespace BigRedProf.Data.Storage.Log
 				lock(_gate)
 				{
 					ThrowIfAppendRejected(sessionId, expectedWriterToken, previousLength);
-					PublishManifest(endOffset, _writerToken, newTail);
+					PublishManifest(endOffset, _writerToken, newTail, newOpenSegmentChecksum);
 					_committedBitLength = endOffset;
 					_tail = newTail;
+					_openSegmentChecksum = newOpenSegmentChecksum;
 					WakeWaiters();
 					return endOffset;
 				}
@@ -382,7 +417,7 @@ namespace BigRedProf.Data.Storage.Log
 				if(_writerToken != expectedWriterToken)
 					throw new LogTokenMismatchException();
 
-				PublishManifest(_committedBitLength, newWriterToken, _tail);
+				PublishManifest(_committedBitLength, newWriterToken, _tail, _openSegmentChecksum);
 				_writerToken = newWriterToken;
 				_activeSessionId = Guid.Empty;
 			}
@@ -713,6 +748,10 @@ namespace BigRedProf.Data.Storage.Log
 					out definitionIncarnation
 				);
 			}
+			catch(LogCorruptStorageException exception)
+			{
+				throw DescribeCorruptStorage(logDirectory, definitionPath, exception);
+			}
 			catch(LogException)
 			{
 				throw;
@@ -733,9 +772,13 @@ namespace BigRedProf.Data.Storage.Log
 			}
 			catch(Exception exception)
 			{
-				throw new LogCorruptStorageException(
-					"The stored log definition is damaged or unreadable.",
-					exception
+				throw DescribeCorruptStorage(
+					logDirectory,
+					definitionPath,
+					new LogCorruptStorageException(
+						"The stored log definition is damaged or unreadable.",
+						exception
+					)
 				);
 			}
 
@@ -743,14 +786,20 @@ namespace BigRedProf.Data.Storage.Log
 			long committedBitLength;
 			Code writerToken;
 			Code tail;
+			Multihash openSegmentChecksum;
 			try
 			{
 				writerToken = DiskLogCodec.DecodeManifest(
 					DiskLogLayout.ReadAllBytes(manifestPath),
 					out manifestIncarnation,
 					out committedBitLength,
-					out tail
+					out tail,
+					out openSegmentChecksum
 				);
+			}
+			catch(LogCorruptStorageException exception)
+			{
+				throw DescribeCorruptStorage(logDirectory, manifestPath, exception);
 			}
 			catch(LogException)
 			{
@@ -772,9 +821,13 @@ namespace BigRedProf.Data.Storage.Log
 			}
 			catch(Exception exception)
 			{
-				throw new LogCorruptStorageException(
-					"The stored log manifest is damaged or unreadable.",
-					exception
+				throw DescribeCorruptStorage(
+					logDirectory,
+					manifestPath,
+					new LogCorruptStorageException(
+						"The stored log manifest is damaged or unreadable.",
+						exception
+					)
 				);
 			}
 
@@ -804,6 +857,36 @@ namespace BigRedProf.Data.Storage.Log
 				definition.SegmentCapacityBits
 			);
 
+			string openSegmentPath = DiskLogLayout.GetSegmentPath(
+				logDirectory,
+				LogSegmentMath.GetSealedSegmentCount(finishedLength, definition.SegmentCapacityBits)
+			);
+
+			Multihash actualOpenSegmentChecksum;
+			try
+			{
+				actualOpenSegmentChecksum = ComputeOpenSegmentChecksum(
+					logDirectory,
+					definition.SegmentCapacityBits,
+					finishedLength
+				);
+			}
+			catch(LogCorruptStorageException exception)
+			{
+				throw DescribeCorruptStorage(logDirectory, openSegmentPath, exception);
+			}
+
+			if(actualOpenSegmentChecksum != openSegmentChecksum)
+			{
+				throw DescribeCorruptStorage(
+					logDirectory,
+					openSegmentPath,
+					new LogCorruptStorageException(
+						"The committed bytes in the open segment do not match the stored checksum."
+					)
+				);
+			}
+
 			return new DiskLogStore(
 				logDirectory,
 				definition,
@@ -811,6 +894,7 @@ namespace BigRedProf.Data.Storage.Log
 				writerToken,
 				committedBitLength,
 				tail,
+				openSegmentChecksum,
 				faultHook
 			);
 		}
@@ -851,13 +935,19 @@ namespace BigRedProf.Data.Storage.Log
 			Directory.CreateDirectory(logDirectory);
 			EnsureLayoutDirectories(logDirectory);
 
+			Multihash openSegmentChecksum = ComputeOpenSegmentChecksum(
+				logDirectory,
+				definition.SegmentCapacityBits,
+				0
+			);
+
 			DiskLogLayout.WriteAllBytesFlushed(
 				DiskLogLayout.GetDefinitionPath(logDirectory),
 				DiskLogCodec.EncodeDefinition(definition, incarnationId)
 			);
 			DiskLogLayout.WriteAllBytesFlushed(
 				DiskLogLayout.GetManifestPath(logDirectory),
-				DiskLogCodec.EncodeManifest(incarnationId, 0, initialToken, new Code(0))
+				DiskLogCodec.EncodeManifest(incarnationId, 0, initialToken, new Code(0), openSegmentChecksum)
 			);
 
 			return new DiskLogStore(
@@ -867,6 +957,7 @@ namespace BigRedProf.Data.Storage.Log
 				initialToken,
 				0,
 				new Code(0),
+				openSegmentChecksum,
 				faultHook
 			);
 		}
@@ -884,9 +975,9 @@ namespace BigRedProf.Data.Storage.Log
 				byte[] bytes = DiskLogLayout.ReadAllBytes(path);
 				return DiskLogCodec.DecodeDigests(bytes, segmentNumber);
 			}
-			catch(LogCorruptStorageException)
+			catch(LogCorruptStorageException exception)
 			{
-				throw;
+				throw DescribeCorruptStorage(_logDirectory, path, exception);
 			}
 			catch(LogUnavailableException)
 			{
@@ -908,9 +999,13 @@ namespace BigRedProf.Data.Storage.Log
 			}
 			catch(Exception exception)
 			{
-				throw new LogCorruptStorageException(
-					"The stored segment digest record is damaged or unreadable.",
-					exception
+				throw DescribeCorruptStorage(
+					_logDirectory,
+					path,
+					new LogCorruptStorageException(
+						"The stored segment digest record is damaged or unreadable.",
+						exception
+					)
 				);
 			}
 		}
@@ -1113,10 +1208,95 @@ namespace BigRedProf.Data.Storage.Log
 			return bitLength - ((bitLength % segmentCapacityBits) % DiskLogLayout.BlockBits);
 		}
 
+		/// <summary>
+		/// Computes the checksum of the committed bytes in the currently open (unsealed)
+		/// segment, reading the finished bytes back from disk so the checksum reflects what
+		/// is actually durable.
+		/// </summary>
+		/// <param name="finishedLength">The finished length across the whole replica.</param>
+		/// <returns>The open-segment checksum.</returns>
+		private Multihash ComputeOpenSegmentChecksum(long finishedLength)
+		{
+			return ComputeOpenSegmentChecksum(_logDirectory, _definition.SegmentCapacityBits, finishedLength);
+		}
+
+		/// <summary>
+		/// Computes the checksum of the committed bytes in the currently open (unsealed)
+		/// segment named by <paramref name="finishedLength"/>.
+		/// </summary>
+		/// <param name="logDirectory">The replica directory. Must not be null.</param>
+		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
+		/// <param name="finishedLength">The finished length across the whole replica.</param>
+		/// <returns>The open-segment checksum.</returns>
+		private static Multihash ComputeOpenSegmentChecksum(
+			string logDirectory,
+			long segmentCapacityBits,
+			long finishedLength
+		)
+		{
+			long finishedBitsInSegment = finishedLength % segmentCapacityBits;
+			long segmentStart = finishedLength - finishedBitsInSegment;
+			return LogIntegrityProfile.ComputeOpenSegmentChecksum(
+				segmentCapacityBits,
+				finishedBitsInSegment,
+				delegate(long relativeOffset, int bitCount)
+				{
+					long absoluteOffset = LogSegmentMath.AddBitCount(segmentStart, relativeOffset);
+					return DiskLogBitStorage.ReadExactly(
+						logDirectory,
+						segmentCapacityBits,
+						finishedLength,
+						absoluteOffset,
+						bitCount
+					);
+				}
+			);
+		}
+
+		/// <summary>
+		/// Enriches a corrupt-storage outcome with the log ID and file path, which the
+		/// codec cannot name on its own.
+		/// </summary>
+		/// <param name="logDirectory">The replica directory. Must not be null.</param>
+		/// <param name="filePath">The file the corrupt record was read from. Must not be null.</param>
+		/// <param name="original">The outcome to enrich. Must not be null.</param>
+		/// <returns>The enriched outcome.</returns>
+		private static LogCorruptStorageException DescribeCorruptStorage(
+			string logDirectory,
+			string filePath,
+			LogCorruptStorageException original
+		)
+		{
+			return new LogCorruptStorageException(
+				"Log " + DescribeLogId(logDirectory) + " at '" + filePath + "': " + original.Message,
+				original
+			);
+		}
+
+		/// <summary>
+		/// Best-effort log ID derived from the replica directory name, which
+		/// <see cref="DiskLogLayout.GetLogDirectory"/> always formats as the log ID.
+		/// </summary>
+		/// <param name="logDirectory">The replica directory. Must not be null.</param>
+		/// <returns>The log ID as hex, or the raw directory name if it cannot be parsed.</returns>
+		private static string DescribeLogId(string logDirectory)
+		{
+			string name = Path.GetFileName(
+				logDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+			);
+
+			Guid logId;
+			if(Guid.TryParseExact(name, "N", out logId))
+				return logId.ToString("N");
+
+			return name;
+		}
+
 		private void PublishManifest(
 			long committedBitLength,
 			Code writerToken,
-			Code tail
+			Code tail,
+			Multihash openSegmentChecksum
 		)
 		{
 			string stagingPath = Path.Combine(
@@ -1131,7 +1311,8 @@ namespace BigRedProf.Data.Storage.Log
 						_incarnationId,
 						committedBitLength,
 						writerToken,
-						tail
+						tail,
+						openSegmentChecksum
 					)
 				);
 				DiskLogLayout.PublishFile(

@@ -264,6 +264,8 @@ namespace BigRedProf.Data.Storage.Vault
 						exception
 					);
 				}
+
+				RequireIntactCommittedEntry(id, committedDirectory, bitLength);
 			}
 
 			Hit(VaultFaultPoint.RetrieveAfterAdmission, id);
