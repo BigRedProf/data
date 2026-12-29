@@ -5,6 +5,7 @@
 		<Nullable>enable</Nullable>
 		<IsPackable>false</IsPackable>
 		<ImplicitUsings>enable</ImplicitUsings>
+		<NoWarn>$(NoWarn);BRPSTORAGE001</NoWarn>
 	</PropertyGroup>
 
 	<ItemGroup>

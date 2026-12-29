@@ -1,13 +1,16 @@
 using BigRedProf.Data.Core;
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Chronicles
 {
 	/// <summary>
 	/// Packs one model synchronously and adds the resulting Code to a Draft.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
 	/// <typeparam name="T">The model type.</typeparam>
-	internal sealed class DraftScribe<T>
+	[Experimental("BRPSTORAGE001")]
+	public sealed class DraftScribe<T>
 	{
 		#region fields
 		private readonly ChronicleDraft _draft;
@@ -22,7 +25,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// <param name="draft">The owning Draft. Must not be null.</param>
 		/// <param name="storyId">The Story identifier. Must not be null.</param>
 		/// <param name="packRat">The resolved PackRat. Must not be null.</param>
-		public DraftScribe(
+		internal DraftScribe(
 			ChronicleDraft draft,
 			TextTrail storyId,
 			PackRat<T> packRat

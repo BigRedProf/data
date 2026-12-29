@@ -6,14 +6,17 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using VaultStore = BigRedProf.Data.Storage.Vault.Vault;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Chronicles
 {
 	/// <summary>
 	/// A collection of Stories under a single authoritative chronology.
 	/// C1 covers Genesis, tokens, Drafts, publication and virtual readers.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class Chronicle : IAsyncDisposable
+	[Experimental("BRPSTORAGE001")]
+	public sealed class Chronicle : IAsyncDisposable
 	{
 		#region fields
 		private readonly object _gate;
@@ -146,7 +149,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// <param name="initialDefinitions">Optional application definitions after MediaResourceHistory.</param>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>A Chronicle whose Genesis has committed.</returns>
-		public static async ValueTask<Chronicle> CreateAsync(
+		internal static async ValueTask<Chronicle> CreateAsync(
 			ILog log,
 			IPiedPiper piedPiper,
 			Code writerToken,
@@ -432,7 +435,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// Returns the number of installed Story bindings, including StoryDefinitions.
 		/// </summary>
 		/// <returns>The binding count.</returns>
-		public int GetBindingCount()
+		internal int GetBindingCount()
 		{
 			lock(_gate)
 			{
@@ -494,7 +497,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// </summary>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>A transaction reader.</returns>
-		public ValueTask<ChronicleTransactionReader> OpenTransactionReaderAsync(
+		internal ValueTask<ChronicleTransactionReader> OpenTransactionReaderAsync(
 			CancellationToken cancellationToken = default
 		)
 		{

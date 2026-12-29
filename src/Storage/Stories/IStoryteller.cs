@@ -2,14 +2,17 @@ using BigRedProf.Data.Storage.Log;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Stories
 {
 	/// <summary>
 	/// A forward-only cursor that tells one complete scribble at a time.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
 	/// <typeparam name="T">The model type.</typeparam>
-	internal interface IStoryteller<T> : IAsyncDisposable
+	[Experimental("BRPSTORAGE001")]
+	public interface IStoryteller<T> : IAsyncDisposable
 	{
 		#region properties
 		/// <summary>

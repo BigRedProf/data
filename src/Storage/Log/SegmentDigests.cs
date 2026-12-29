@@ -1,12 +1,15 @@
 using BigRedProf.Data.Core;
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// Content, parent and cumulative head digests for one sealed segment.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class SegmentDigests : IEquatable<SegmentDigests>
+	[Experimental("BRPSTORAGE001")]
+	public sealed class SegmentDigests : IEquatable<SegmentDigests>
 	{
 		#region constructors
 		/// <summary>

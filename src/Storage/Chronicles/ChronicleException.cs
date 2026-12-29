@@ -1,12 +1,15 @@
 using BigRedProf.Data.Core;
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Chronicles
 {
 	/// <summary>
 	/// Base type for Chronicle outcomes that callers must handle explicitly.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal class ChronicleException : Exception
+	[Experimental("BRPSTORAGE001")]
+	public class ChronicleException : Exception
 	{
 		#region constructors
 		/// <summary>
@@ -35,8 +38,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// Genesis or later history violated Chronicle binding rules.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleGenesisException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleGenesisException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -65,8 +70,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// A Story token definition conflicted with an existing binding.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleTokenConflictException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleTokenConflictException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -82,8 +89,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// A Draft named a Story that has no token in this Chronicle.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleUnknownStoryException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleUnknownStoryException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -110,8 +119,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// A packed constituent scribble occupied zero bits.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleZeroBitScribbleException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleZeroBitScribbleException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -126,8 +137,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// A Draft contained no entries and cannot be published.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleEmptyTransactionException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleEmptyTransactionException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -142,8 +155,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// A Draft was submitted or published more than once.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleDraftSubmittedException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleDraftSubmittedException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -158,8 +173,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// The expected Chronicle bookmark did not match the authoritative tail.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleBookmarkConflictException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleBookmarkConflictException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -175,8 +192,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// A bookmark did not identify a complete transaction in this Chronicle history.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleInvalidBookmarkException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleInvalidBookmarkException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -205,8 +224,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// Publication may have committed, but the caller cannot treat the result as definite.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleUnknownOutcomeException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleUnknownOutcomeException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -226,8 +247,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// Writer authority was paused after an unknown append outcome.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleWriterFaultedException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleWriterFaultedException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -244,8 +267,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// Publication requires an authoritative writer session.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleWriterRequiredException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleWriterRequiredException : ChronicleException
 	{
 		#region constructors
 		/// <summary>
@@ -325,8 +350,10 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 	/// <summary>
 	/// Committed Chronicle bits could not be interpreted as legal history.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleHistoryException : ChronicleException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleHistoryException : ChronicleException
 	{
 		#region constructors
 		/// <summary>

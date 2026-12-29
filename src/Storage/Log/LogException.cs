@@ -1,11 +1,14 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// Base type for distinct log outcomes that callers must handle explicitly.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal class LogException : Exception
+	[Experimental("BRPSTORAGE001")]
+	public class LogException : Exception
 	{
 		#region constructors
 		/// <summary>
@@ -34,8 +37,10 @@ namespace BigRedProf.Data.Storage.Log
 
 	/// <summary>
 	/// The supplied expected bit offset did not match the provider's current tail.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogOffsetMismatchException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogOffsetMismatchException : LogException
 	{
 		#region constructors
 		/// <summary>
@@ -81,8 +86,10 @@ namespace BigRedProf.Data.Storage.Log
 
 	/// <summary>
 	/// Another writer session already holds exclusive local authority.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogWriterBusyException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogWriterBusyException : LogException
 	{
 		#region constructors
 		/// <summary>
@@ -97,8 +104,10 @@ namespace BigRedProf.Data.Storage.Log
 
 	/// <summary>
 	/// The supplied writer token does not match the replica's current grant.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogTokenMismatchException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogTokenMismatchException : LogException
 	{
 		#region constructors
 		/// <summary>
@@ -113,8 +122,10 @@ namespace BigRedProf.Data.Storage.Log
 
 	/// <summary>
 	/// The writer session has been released, replaced, or otherwise invalidated.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogStaleSessionException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogStaleSessionException : LogException
 	{
 		#region constructors
 		/// <summary>
@@ -129,8 +140,10 @@ namespace BigRedProf.Data.Storage.Log
 
 	/// <summary>
 	/// The append may have committed, but the caller cannot treat the result as a definite rejection.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogUnknownOutcomeException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogUnknownOutcomeException : LogException
 	{
 		#region constructors
 		/// <summary>
@@ -159,8 +172,10 @@ namespace BigRedProf.Data.Storage.Log
 
 	/// <summary>
 	/// The replica is shorter than the requested verified offset.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogReplicaBehindException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogReplicaBehindException : LogException
 	{
 		#region constructors
 		/// <summary>
@@ -206,8 +221,10 @@ namespace BigRedProf.Data.Storage.Log
 
 	/// <summary>
 	/// Integrity evidence did not match the requested identity or prefix.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogIntegrityMismatchException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogIntegrityMismatchException : LogException
 	{
 		#region constructors
 		/// <summary>
@@ -223,8 +240,10 @@ namespace BigRedProf.Data.Storage.Log
 
 	/// <summary>
 	/// Sealed-segment evidence is not yet available.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogIntegrityPendingException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogIntegrityPendingException : LogException
 	{
 		#region constructors
 		/// <summary>
@@ -240,8 +259,10 @@ namespace BigRedProf.Data.Storage.Log
 
 	/// <summary>
 	/// Stored content or metadata disagrees with trusted evidence.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogReplicaDivergedException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogReplicaDivergedException : LogException
 	{
 		#region constructors
 		/// <summary>
@@ -257,8 +278,10 @@ namespace BigRedProf.Data.Storage.Log
 
 	/// <summary>
 	/// The replica or handle has been destroyed and cannot be used.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogDestroyedException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogDestroyedException : LogException
 	{
 		#region constructors
 		/// <summary>

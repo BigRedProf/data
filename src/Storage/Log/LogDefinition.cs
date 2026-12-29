@@ -1,11 +1,14 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// The immutable identity and layout of a log.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogDefinition : IEquatable<LogDefinition>
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogDefinition : IEquatable<LogDefinition>
 	{
 		#region constructors
 		/// <summary>

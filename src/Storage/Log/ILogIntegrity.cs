@@ -1,12 +1,15 @@
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// Replica-bound integrity operations for bookmarks and sealed segments.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal interface ILogIntegrity
+	[Experimental("BRPSTORAGE001")]
+	public interface ILogIntegrity
 	{
 		#region methods
 		/// <summary>

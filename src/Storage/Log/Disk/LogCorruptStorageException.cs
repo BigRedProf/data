@@ -1,11 +1,14 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// Stored disk-log metadata or content cannot be interpreted as a valid replica.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogCorruptStorageException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogCorruptStorageException : LogException
 	{
 		#region constructors
 		/// <summary>
