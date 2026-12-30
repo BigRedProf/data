@@ -1507,32 +1507,35 @@ namespace BigRedProf.Data.Storage.Log
 			long committedBitLengthFence
 		)
 		{
+			// The check, hash and cache update stay inside one lock so concurrent
+			// first readers of the same older segment serialize on it instead of
+			// each re-reading and re-hashing the whole segment.
 			lock(_verificationGate)
 			{
 				if(_verifiedSealedSegments.Contains(segmentNumber))
 					return;
-			}
 
-			Multihash storedChecksum = ReadStoredSealedSegmentChecksum(segmentNumber);
-			Multihash actualChecksum = ComputeSealedSegmentContent(
-				_logDirectory,
-				_definition.SegmentCapacityBits,
-				committedBitLengthFence,
-				segmentNumber
-			);
-
-			if(actualChecksum != storedChecksum)
-			{
-				throw DescribeCorruptStorage(
+				Multihash storedChecksum = ReadStoredSealedSegmentChecksum(segmentNumber);
+				Multihash actualChecksum = ComputeSealedSegmentContent(
 					_logDirectory,
-					DiskLogLayout.GetSegmentPath(_logDirectory, segmentNumber),
-					new LogCorruptStorageException(
-						"The content of a sealed segment does not match its stored checksum."
-					)
+					_definition.SegmentCapacityBits,
+					committedBitLengthFence,
+					segmentNumber
 				);
-			}
 
-			MarkSealedSegmentVerified(segmentNumber);
+				if(actualChecksum != storedChecksum)
+				{
+					throw DescribeCorruptStorage(
+						_logDirectory,
+						DiskLogLayout.GetSegmentPath(_logDirectory, segmentNumber),
+						new LogCorruptStorageException(
+							"The content of a sealed segment does not match its stored checksum."
+						)
+					);
+				}
+
+				_verifiedSealedSegments.Add(segmentNumber);
+			}
 		}
 
 		/// <summary>
