@@ -1,6 +1,5 @@
 using BigRedProf.Data.Core;
 using BigRedProf.Data.Storage.Log;
-using System;
 using Xunit;
 
 namespace BigRedProf.Data.Storage.Test.Log
@@ -32,12 +31,27 @@ namespace BigRedProf.Data.Storage.Test.Log
 			Code content = CreateContent(5);
 			HistoryTree whole = new HistoryTree();
 			whole.Append(content);
-			Random random = new Random(7);
+
+			// Fixed, explicit chunk sizes (bits) replacing a seeded Random sweep, per
+			// CODING_GUIDELINES.md ("never use randomness or generators in unit tests").
+			// Each group of three crosses one of the four interior leaf boundaries one
+			// bit before it, exactly on it, and a few bits past it; every size is a
+			// partial byte (not a multiple of 8). The final size lands exactly on the
+			// content's fifth (last) leaf boundary.
+			int leaf = HistoryTree.LeafBits;
+			int[] chunkLengthsInBits = new int[]
+			{
+				leaf - 1, 1, 4,
+				leaf - 5, 1, 5,
+				leaf - 6, 1, 5,
+				leaf - 6, 1, 5,
+				leaf - 5
+			};
+
 			HistoryTree pieces = new HistoryTree();
 			int position = 0;
-			while(position < content.Length)
+			foreach(int take in chunkLengthsInBits)
 			{
-				int take = Math.Min(random.Next(1, 40000), content.Length - position);
 				pieces.Append(content[position, take]);
 				position += take;
 
@@ -47,6 +61,7 @@ namespace BigRedProf.Data.Storage.Test.Log
 				Assert.Equal(pieces.GetChecksum(), whole.GetChecksum(position, leftover));
 			}
 
+			Assert.Equal(content.Length, position);
 			Assert.Equal(whole.GetChecksum(), pieces.GetChecksum());
 		}
 		#endregion
