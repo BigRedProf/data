@@ -11,7 +11,6 @@ namespace BigRedProf.Data.Storage.Test.Stories
 		#region constants
 		public static readonly Guid PrimaryLogId = new Guid("11111111-1111-1111-1111-111111111111");
 		public static readonly Guid SecondaryLogId = new Guid("22222222-2222-2222-2222-222222222222");
-		public const long SegmentCapacityBits = 4096;
 		#endregion
 
 		#region functions
@@ -34,7 +33,6 @@ namespace BigRedProf.Data.Storage.Test.Stories
 		{
 			LogDefinition definition = new LogDefinition(
 				logId,
-				SegmentCapacityBits,
 				LogIntegrityProfile.CurrentVersion
 			);
 			return await provider.CreateLogAsync(definition, EmptyToken());

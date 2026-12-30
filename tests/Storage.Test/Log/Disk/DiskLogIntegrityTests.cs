@@ -135,6 +135,48 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				await destination.Integrity.VerifyAsync(sourceBookmark);
 			}
 		}
+
+		[Fact]
+		public async Task DifferentDiskSegmentCapacitiesProduceIdenticalBookmarksAndEqualDefinitions()
+		{
+			using(DiskLogTestHarness smallCapacityHarness = new DiskLogTestHarness())
+			using(DiskLogTestHarness largeCapacityHarness = new DiskLogTestHarness())
+			{
+				ILog smallCapacityLog = await smallCapacityHarness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					7,
+					LogTestHelpers.EmptyToken()
+				);
+				ILog largeCapacityLog = await largeCapacityHarness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					31,
+					LogTestHelpers.EmptyToken()
+				);
+
+				await using(ILogWriter smallWriter = await smallCapacityLog.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					await smallWriter.AppendAsync(new Code("101"));
+					await smallWriter.AppendAsync(new Code("1100101"));
+					await smallWriter.AppendAsync(new Code("00"));
+				}
+
+				await using(ILogWriter largeWriter = await largeCapacityLog.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					await largeWriter.AppendAsync(new Code("10111001"));
+					await largeWriter.AppendAsync(new Code("0100"));
+				}
+
+				// Segment capacity no longer participates in LogDefinition identity or
+				// in the bookmark checksum, so two Logs configured with different disk
+				// segment capacities but the same content and integrity version compare
+				// equal and bookmark identically.
+				Assert.Equal(smallCapacityLog.Definition, largeCapacityLog.Definition);
+
+				LogBookmark smallBookmark = await smallCapacityLog.Integrity.GetBookmarkAsync(12);
+				LogBookmark largeBookmark = await largeCapacityLog.Integrity.GetBookmarkAsync(12);
+				Assert.Equal(smallBookmark.Checksum, largeBookmark.Checksum);
+			}
+		}
 		#endregion
 
 		#region nested types

@@ -64,7 +64,7 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 		)
 		{
 			LogDefinition definition = LogTestHelpers.CreateDefinition(logId, segmentCapacityBits, integrityVersion);
-			return await Provider.CreateLogAsync(definition, writerToken);
+			return await Provider.CreateLogAsync(definition, segmentCapacityBits, writerToken);
 		}
 
 		public DiskLogProvider Reopen()

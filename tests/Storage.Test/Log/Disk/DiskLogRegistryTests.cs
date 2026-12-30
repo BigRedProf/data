@@ -165,10 +165,12 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 					);
 					ILog upperLog = await upperProvider.CreateLogAsync(
 						definition,
+						8,
 						LogTestHelpers.EmptyToken()
 					);
 					ILog lowerLog = await lowerProvider.CreateLogAsync(
 						definition,
+						8,
 						LogTestHelpers.EmptyToken()
 					);
 
@@ -223,6 +225,7 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				);
 				ILog ownedLog = await owner.CreateLogAsync(
 					definition,
+					8,
 					LogTestHelpers.EmptyToken()
 				);
 				await using(ILogWriter writer = await ownedLog.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -344,12 +347,14 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 					Task<ILogReplica> firstCreate = Task.Run(
 						() => firstProvider.CreateAsync(
 							definition,
+							8,
 							LogTestHelpers.EmptyToken()
 						).AsTask()
 					);
 					Task<ILogReplica> secondCreate = Task.Run(
 						() => secondProvider.CreateAsync(
 							definition,
+							8,
 							LogTestHelpers.EmptyToken()
 						).AsTask()
 					);
@@ -424,6 +429,7 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 					);
 					ILog replacementFromSecond = await secondProvider.CreateLogAsync(
 						definition,
+						8,
 						LogTestHelpers.EmptyToken()
 					);
 					Assert.Equal(0, await replacementFromSecond.GetCommittedBitLengthAsync());

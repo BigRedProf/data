@@ -124,11 +124,15 @@ namespace BigRedProf.Data.Storage.Log
 		/// Creates a new replica. Fails if the log identifier already exists at this location.
 		/// </summary>
 		/// <param name="definition">The immutable definition. Must not be null.</param>
+		/// <param name="segmentCapacityBits">The positive segment capacity for this Log, fixed
+		/// now and persisted immutably in the disk manifest. Disk-provider configuration, not
+		/// part of <paramref name="definition"/>.</param>
 		/// <param name="initialToken">The initial writer token. Must not be null. Empty tokens are allowed.</param>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>A handle to the new replica.</returns>
 		internal ValueTask<ILogReplica> CreateAsync(
 			LogDefinition definition,
+			long segmentCapacityBits,
 			Code initialToken,
 			CancellationToken cancellationToken = default
 		)
@@ -174,6 +178,7 @@ namespace BigRedProf.Data.Storage.Log
 				DiskLogStore store = DiskLogStore.Create(
 					logDirectory,
 					definition,
+					segmentCapacityBits,
 					initialToken,
 					_faultHook
 				);
@@ -210,17 +215,22 @@ namespace BigRedProf.Data.Storage.Log
 		/// Creates a replica and returns a consumer handle.
 		/// </summary>
 		/// <param name="definition">The immutable definition. Must not be null.</param>
+		/// <param name="segmentCapacityBits">The positive segment capacity for this Log, fixed
+		/// now and persisted immutably in the disk manifest. Disk-provider configuration, not
+		/// part of <paramref name="definition"/>.</param>
 		/// <param name="initialToken">The initial writer token. Must not be null.</param>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>A consumer handle bound to the new replica.</returns>
 		public async ValueTask<ILog> CreateLogAsync(
 			LogDefinition definition,
+			long segmentCapacityBits,
 			Code initialToken,
 			CancellationToken cancellationToken = default
 		)
 		{
 			ILogReplica replica = await CreateAsync(
 				definition,
+				segmentCapacityBits,
 				initialToken,
 				cancellationToken
 			).ConfigureAwait(false);
