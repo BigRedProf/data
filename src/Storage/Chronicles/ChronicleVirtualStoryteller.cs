@@ -135,7 +135,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			cancellationToken.ThrowIfCancellationRequested();
 
 			Code prefix = ConcatenateDeliveredPrefix();
-			Multihash checksum = LogIntegrityProfile.ComputeBookmarkChecksum(prefix);
+			Multihash checksum = ComputeChecksum(prefix);
 			LogBookmark bookmark = new LogBookmark(_logicalLogId, _bitOffset, checksum);
 			return new ValueTask<LogBookmark>(bookmark);
 		}
@@ -242,6 +242,20 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 			Code[] parts = _deliveredScribbles.ToArray();
 			return ChronicleBitCodec.Concatenate(parts);
+		}
+
+		// Constituent Story bookmarks follow the Chronicle's integrity version, so a
+		// Story's bookmark means the same thing as the Chronicle Log it is virtual over.
+		private Multihash ComputeChecksum(Code prefix)
+		{
+			if(_chronicle.Log.Definition.IntegrityVersion == LogIntegrityProfile.HistoryTreeVersion)
+			{
+				HistoryTree tree = new HistoryTree();
+				tree.Append(prefix);
+				return tree.GetChecksum();
+			}
+
+			return LogIntegrityProfile.ComputeBookmarkChecksum(prefix);
 		}
 
 		private void ThrowIfDisposed()

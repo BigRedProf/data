@@ -47,7 +47,6 @@ namespace BigRedProf.Data.Storage.Test.Stories
 			Code tokenU = new Code("0101");
 			LogDefinition definition = new LogDefinition(
 				StoryTestHelpers.PrimaryLogId,
-				StoryTestHelpers.SegmentCapacityBits,
 				LogIntegrityProfile.CurrentVersion
 			);
 			ILog log = await provider.CreateLogAsync(definition, tokenT);

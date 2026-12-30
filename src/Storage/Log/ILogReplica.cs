@@ -73,28 +73,6 @@ namespace BigRedProf.Data.Storage.Log
 		);
 
 		/// <summary>
-		/// Finds stored digest evidence for a segment, or null when none is stored.
-		/// </summary>
-		/// <param name="segmentNumber">The zero-based segment number.</param>
-		/// <param name="cancellationToken">The cancellation token.</param>
-		/// <returns>The stored digests, or null.</returns>
-		ValueTask<SegmentDigests?> FindDigestsAsync(
-			long segmentNumber,
-			CancellationToken cancellationToken = default
-		);
-
-		/// <summary>
-		/// Stores digest evidence for a complete committed segment.
-		/// </summary>
-		/// <param name="digests">The digests to store. Must not be null.</param>
-		/// <param name="cancellationToken">The cancellation token.</param>
-		/// <returns>A task that completes when the evidence is stored.</returns>
-		ValueTask StoreDigestsAsync(
-			SegmentDigests digests,
-			CancellationToken cancellationToken = default
-		);
-
-		/// <summary>
 		/// Destroys this replica incarnation and invalidates open handles.
 		/// </summary>
 		/// <param name="cancellationToken">The cancellation token.</param>

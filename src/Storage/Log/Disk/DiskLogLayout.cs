@@ -13,7 +13,6 @@ namespace BigRedProf.Data.Storage.Log
 	/// logs/&lt;log-id&gt;/manifest            committed length, writer token and unfinished block
 	/// logs/&lt;log-id&gt;/destroyed           durable destroyed marker
 	/// logs/&lt;log-id&gt;/segments/&lt;n&gt;      finished blocks of one logical segment, never rewritten
-	/// logs/&lt;log-id&gt;/digests/&lt;n&gt;       sealed-segment digest evidence
 	/// logs/&lt;log-id&gt;/segment-checksums/&lt;n&gt; automatic sealed-segment content checksum, write-once
 	/// logs/&lt;log-id&gt;/staging/            private append and metadata staging
 	/// .brp-disk-log.lock                 exclusive root lock; not a log artifact
@@ -119,7 +118,8 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
-		/// Returns the digests directory path.
+		/// Returns the path of a digests directory left over from a log opened before
+		/// segment digests were removed. No longer written; checked only for rejection.
 		/// </summary>
 		/// <param name="logDirectory">The replica directory. Must not be null.</param>
 		/// <returns>The digests directory path.</returns>
@@ -161,23 +161,6 @@ namespace BigRedProf.Data.Storage.Log
 		{
 			return Path.Combine(
 				GetSegmentsDirectory(logDirectory),
-				FormatSegmentName(segmentNumber)
-			);
-		}
-
-		/// <summary>
-		/// Returns the digest file path for one sealed segment.
-		/// </summary>
-		/// <param name="logDirectory">The replica directory. Must not be null.</param>
-		/// <param name="segmentNumber">The zero-based segment number.</param>
-		/// <returns>The digest file path.</returns>
-		public static string GetDigestPath(
-			string logDirectory,
-			long segmentNumber
-		)
-		{
-			return Path.Combine(
-				GetDigestsDirectory(logDirectory),
 				FormatSegmentName(segmentNumber)
 			);
 		}

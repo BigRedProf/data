@@ -140,31 +140,6 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <inheritdoc/>
-		public ValueTask<SegmentDigests?> FindDigestsAsync(
-			long segmentNumber,
-			CancellationToken cancellationToken = default
-		)
-		{
-			cancellationToken.ThrowIfCancellationRequested();
-			ThrowIfUnavailable();
-			return new ValueTask<SegmentDigests?>(_store.FindDigests(segmentNumber));
-		}
-
-		/// <inheritdoc/>
-		public ValueTask StoreDigestsAsync(
-			SegmentDigests digests,
-			CancellationToken cancellationToken = default
-		)
-		{
-			if(digests == null)
-				throw new ArgumentNullException(nameof(digests));
-			cancellationToken.ThrowIfCancellationRequested();
-			ThrowIfUnavailable();
-			_store.StoreDigests(digests);
-			return default;
-		}
-
-		/// <inheritdoc/>
 		public ValueTask DestroyAsync(CancellationToken cancellationToken = default)
 		{
 			cancellationToken.ThrowIfCancellationRequested();

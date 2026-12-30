@@ -15,10 +15,14 @@ namespace BigRedProf.Data.Storage.Test.Log
 		#region functions
 		public static LogDefinition CreateDefinition(
 			Guid logId,
-			long segmentCapacityBits
+			long segmentCapacityBits,
+			int integrityVersion = LogIntegrityProfile.CurrentVersion
 		)
 		{
-			return new LogDefinition(logId, segmentCapacityBits, LogIntegrityProfile.CurrentVersion);
+			// segmentCapacityBits is accepted (and ignored) here so Memory and Disk
+			// callers share one signature; Disk callers also pass it on to the
+			// provider's create call, which is where it actually takes effect now.
+			return new LogDefinition(logId, integrityVersion);
 		}
 
 		public static Code EmptyToken()
@@ -30,10 +34,11 @@ namespace BigRedProf.Data.Storage.Test.Log
 			MemoryLogProvider provider,
 			Guid logId,
 			long segmentCapacityBits,
-			Code writerToken
+			Code writerToken,
+			int integrityVersion = LogIntegrityProfile.CurrentVersion
 		)
 		{
-			LogDefinition definition = CreateDefinition(logId, segmentCapacityBits);
+			LogDefinition definition = CreateDefinition(logId, segmentCapacityBits, integrityVersion);
 			return await provider.CreateLogAsync(definition, writerToken);
 		}
 

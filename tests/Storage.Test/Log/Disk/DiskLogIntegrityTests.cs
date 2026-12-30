@@ -1,6 +1,5 @@
 using BigRedProf.Data.Core;
 using BigRedProf.Data.Storage.Log;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -11,14 +10,15 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 	{
 		#region integrity tests
 		[Fact]
-		public async Task WorkedExampleBookmarksAndSegmentDigestsMatchTheAppendix()
+		public async Task WorkedExampleBookmarksMatchTheAppendix()
 		{
 			using(DiskLogTestHarness harness = new DiskLogTestHarness())
 			{
 				ILog log = await harness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
 					8,
-					LogTestHelpers.EmptyToken()
+					LogTestHelpers.EmptyToken(),
+					LogIntegrityProfile.WholePrefixVersion
 				);
 
 				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -50,16 +50,6 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 					LogTestHelpers.ToHex(bookmark12.Checksum.Digest)
 				);
 
-				SegmentDigests segment0 = await log.Integrity.GetSegmentDigestsAsync(0);
-				Assert.Equal(
-					"93b3726875bfd1de6779c1b57a1dac4f455ca9d66506578a8898240bf39858da",
-					LogTestHelpers.ToHex(segment0.Content.Digest)
-				);
-				Assert.Equal(
-					"6555de02aadedde973462f3fe56c5325c6dcb7ce8ce93bd21718ecc986f73ed2",
-					LogTestHelpers.ToHex(segment0.Head.Digest)
-				);
-
 				await log.Integrity.VerifyAsync(bookmark12);
 			}
 		}
@@ -73,7 +63,8 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				ILog log = await harness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
 					8,
-					LogTestHelpers.EmptyToken()
+					LogTestHelpers.EmptyToken(),
+					LogIntegrityProfile.WholePrefixVersion
 				);
 
 				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -93,23 +84,6 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				Assert.Equal(3, hook.ReadCount);
 				Assert.Equal(3, hook.HashedCount);
 				Assert.Equal(1, hook.MaxOutstandingChunks);
-
-				string digestPath = DiskLogLayout.GetDigestPath(
-					harness.GetLogDirectory(LogTestHelpers.PrimaryLogId),
-					0
-				);
-				if(DiskLogLayout.FileExists(digestPath))
-					File.Delete(digestPath);
-
-				hook.Reset();
-				SegmentDigests segment0 = await log.Integrity.GetSegmentDigestsAsync(0);
-				Assert.Equal(
-					"93b3726875bfd1de6779c1b57a1dac4f455ca9d66506578a8898240bf39858da",
-					LogTestHelpers.ToHex(segment0.Content.Digest)
-				);
-				Assert.Equal(2, hook.ReadCount);
-				Assert.Equal(2, hook.HashedCount);
-				Assert.Equal(1, hook.MaxOutstandingChunks);
 			}
 		}
 
@@ -122,7 +96,8 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				ILog source = await sourceHarness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
 					8,
-					LogTestHelpers.EmptyToken()
+					LogTestHelpers.EmptyToken(),
+					LogIntegrityProfile.WholePrefixVersion
 				);
 
 				await using(ILogWriter writer = await source.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -135,7 +110,8 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				ILog destination = await destinationHarness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
 					8,
-					LogTestHelpers.EmptyToken()
+					LogTestHelpers.EmptyToken(),
+					LogIntegrityProfile.WholePrefixVersion
 				);
 
 				ILogReplica sourceReplica = ((LogHandle)source).Replica;
@@ -157,65 +133,48 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 					LogTestHelpers.ToHex(destinationBookmark.Checksum.Digest)
 				);
 				await destination.Integrity.VerifyAsync(sourceBookmark);
-
-				SegmentDigests sourceSegment = await source.Integrity.GetSegmentDigestsAsync(0);
-				SegmentDigests destinationSegment = await destination.Integrity.GetSegmentDigestsAsync(0);
-				Assert.Equal(sourceSegment.Head, destinationSegment.Head);
 			}
 		}
 
 		[Fact]
-		public async Task MissingDigestRecordsAreDistinctFromDamagedDigestRecords()
+		public async Task DifferentDiskSegmentCapacitiesProduceIdenticalBookmarksAndEqualDefinitions()
 		{
-			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			using(DiskLogTestHarness smallCapacityHarness = new DiskLogTestHarness())
+			using(DiskLogTestHarness largeCapacityHarness = new DiskLogTestHarness())
 			{
-				ILog log = await harness.CreateLogAsync(
+				ILog smallCapacityLog = await smallCapacityHarness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
-					8,
+					7,
+					LogTestHelpers.EmptyToken()
+				);
+				ILog largeCapacityLog = await largeCapacityHarness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					31,
 					LogTestHelpers.EmptyToken()
 				);
 
-				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				await using(ILogWriter smallWriter = await smallCapacityLog.OpenWriterAsync(LogTestHelpers.EmptyToken()))
 				{
-					await writer.AppendAsync(new Code("10111001"));
+					await smallWriter.AppendAsync(new Code("101"));
+					await smallWriter.AppendAsync(new Code("1100101"));
+					await smallWriter.AppendAsync(new Code("00"));
 				}
 
-				ILogReplica replica = ((LogHandle)log).Replica;
-				Assert.Null(await replica.FindDigestsAsync(0));
+				await using(ILogWriter largeWriter = await largeCapacityLog.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					await largeWriter.AppendAsync(new Code("10111001"));
+					await largeWriter.AppendAsync(new Code("0100"));
+				}
 
-				SegmentDigests computed = await log.Integrity.GetSegmentDigestsAsync(0);
-				await replica.StoreDigestsAsync(computed);
-				await replica.StoreDigestsAsync(computed);
+				// Segment capacity no longer participates in LogDefinition identity or
+				// in the bookmark checksum, so two Logs configured with different disk
+				// segment capacities but the same content and integrity version compare
+				// equal and bookmark identically.
+				Assert.Equal(smallCapacityLog.Definition, largeCapacityLog.Definition);
 
-				SegmentDigests? stored = await replica.FindDigestsAsync(0);
-				Assert.NotNull(stored);
-				Assert.True(computed.Equals(stored));
-
-				SegmentDigests conflict = new SegmentDigests(
-					0,
-					computed.Parent,
-					computed.Parent,
-					computed.Head
-				);
-				await Assert.ThrowsAsync<LogReplicaDivergedException>(
-					async () =>
-					{
-						await replica.StoreDigestsAsync(conflict);
-					}
-				);
-
-				string digestPath = DiskLogLayout.GetDigestPath(
-					harness.GetLogDirectory(LogTestHelpers.PrimaryLogId),
-					0
-				);
-				File.WriteAllBytes(digestPath, new byte[] { 1, 2, 3, 4 });
-
-				await Assert.ThrowsAsync<LogCorruptStorageException>(
-					async () =>
-					{
-						await replica.FindDigestsAsync(0);
-					}
-				);
+				LogBookmark smallBookmark = await smallCapacityLog.Integrity.GetBookmarkAsync(12);
+				LogBookmark largeBookmark = await largeCapacityLog.Integrity.GetBookmarkAsync(12);
+				Assert.Equal(smallBookmark.Checksum, largeBookmark.Checksum);
 			}
 		}
 		#endregion

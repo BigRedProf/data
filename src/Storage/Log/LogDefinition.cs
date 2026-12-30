@@ -15,35 +15,27 @@ namespace BigRedProf.Data.Storage.Log
 		/// Creates a log definition.
 		/// </summary>
 		/// <param name="logId">The unique log identifier. Must not be empty.</param>
-		/// <param name="segmentCapacityBits">The positive segment capacity, in bits.</param>
-		/// <param name="integrityVersion">The integrity profile version. Version 1 is the v1 SHA-256 profile.</param>
+		/// <param name="integrityVersion">The integrity profile version. See <see cref="LogIntegrityProfile"/>.</param>
 		public LogDefinition(
 			Guid logId,
-			long segmentCapacityBits,
 			int integrityVersion
 		)
 		{
 			if(logId == Guid.Empty)
 				throw new ArgumentException("Log ID cannot be empty.", nameof(logId));
 
-			if(segmentCapacityBits <= 0)
-			{
-				throw new ArgumentOutOfRangeException(
-					nameof(segmentCapacityBits),
-					"Segment capacity must be a positive bit count."
-				);
-			}
-
-			if(integrityVersion != LogIntegrityProfile.CurrentVersion)
+			if(
+				integrityVersion != LogIntegrityProfile.WholePrefixVersion
+				&& integrityVersion != LogIntegrityProfile.HistoryTreeVersion
+			)
 			{
 				throw new ArgumentOutOfRangeException(
 					nameof(integrityVersion),
-					"Only integrity version 1 is supported."
+					"Only integrity versions 1 and 2 are supported."
 				);
 			}
 
 			LogId = logId;
-			SegmentCapacityBits = segmentCapacityBits;
 			IntegrityVersion = integrityVersion;
 		}
 		#endregion
@@ -53,14 +45,6 @@ namespace BigRedProf.Data.Storage.Log
 		/// The unique log identifier shared by valid replicas of this history.
 		/// </summary>
 		public Guid LogId
-		{
-			get;
-		}
-
-		/// <summary>
-		/// The segment capacity, in content bits.
-		/// </summary>
-		public long SegmentCapacityBits
 		{
 			get;
 		}
@@ -88,9 +72,6 @@ namespace BigRedProf.Data.Storage.Log
 			if(LogId != other.LogId)
 				return false;
 
-			if(SegmentCapacityBits != other.SegmentCapacityBits)
-				return false;
-
 			return IntegrityVersion == other.IntegrityVersion;
 		}
 		#endregion
@@ -105,7 +86,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// <inheritdoc/>
 		public override int GetHashCode()
 		{
-			return HashCode.Combine(LogId, SegmentCapacityBits, IntegrityVersion);
+			return HashCode.Combine(LogId, IntegrityVersion);
 		}
 		#endregion
 	}

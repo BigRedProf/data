@@ -6,16 +6,15 @@ using System.Security.Cryptography;
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
-	/// Binary encoding for disk-log definition, manifest, and digest records.
+	/// Binary encoding for disk-log definition, manifest, and segment-checksum records.
 	/// </summary>
 	internal static class DiskLogCodec
 	{
 		#region constants
 		private static readonly byte[] DefinitionMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'D' };
 		private static readonly byte[] ManifestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'M' };
-		private static readonly byte[] DigestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'G' };
 		private static readonly byte[] SegmentChecksumMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'C' };
-		private const int FormatVersion = 4;
+		private const int FormatVersion = 5;
 		private const int Sha256DigestByteCount = 32;
 		#endregion
 
@@ -39,7 +38,6 @@ namespace BigRedProf.Data.Storage.Log
 				WriteBytes(stream, DefinitionMagic);
 				WriteInt32(stream, FormatVersion);
 				WriteGuid(stream, definition.LogId);
-				WriteInt64(stream, definition.SegmentCapacityBits);
 				WriteInt32(stream, definition.IntegrityVersion);
 				WriteGuid(stream, incarnationId);
 				return Seal(stream);
@@ -65,14 +63,13 @@ namespace BigRedProf.Data.Storage.Log
 				RequireMagic(stream, DefinitionMagic, "definition");
 				RequireVersion(stream, "definition");
 				Guid logId = ReadGuid(stream);
-				long capacity = ReadInt64(stream);
 				int integrityVersion = ReadInt32(stream);
 				incarnationId = ReadGuid(stream);
 				RequireEnd(stream, "definition");
 
 				try
 				{
-					return new LogDefinition(logId, capacity, integrityVersion);
+					return new LogDefinition(logId, integrityVersion);
 				}
 				catch(Exception exception)
 				{
@@ -88,6 +85,9 @@ namespace BigRedProf.Data.Storage.Log
 		/// Encodes committed length and writer token.
 		/// </summary>
 		/// <param name="incarnationId">The replica incarnation.</param>
+		/// <param name="segmentCapacityBits">The positive segment capacity fixed when this
+		/// Log was created. Immutable for the life of the Log; republished unchanged on
+		/// every manifest commit.</param>
 		/// <param name="committedBitLength">The committed length.</param>
 		/// <param name="writerToken">The current writer token. Must not be null.</param>
 		/// <param name="tail">The committed bits of the unfinished block. Must not be null.</param>
@@ -99,6 +99,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// <returns>The encoded bytes.</returns>
 		public static byte[] EncodeManifest(
 			Guid incarnationId,
+			long segmentCapacityBits,
 			long committedBitLength,
 			Code writerToken,
 			Code tail,
@@ -114,6 +115,13 @@ namespace BigRedProf.Data.Storage.Log
 				throw new ArgumentNullException(nameof(openSegmentChecksum));
 			if(lastSealedSegmentChecksum == null)
 				throw new ArgumentNullException(nameof(lastSealedSegmentChecksum));
+			if(segmentCapacityBits <= 0)
+			{
+				throw new ArgumentOutOfRangeException(
+					nameof(segmentCapacityBits),
+					"Segment capacity must be a positive bit count."
+				);
+			}
 			if(committedBitLength < 0)
 			{
 				throw new LogInvalidRangeException(
@@ -126,6 +134,7 @@ namespace BigRedProf.Data.Storage.Log
 				WriteBytes(stream, ManifestMagic);
 				WriteInt32(stream, FormatVersion);
 				WriteGuid(stream, incarnationId);
+				WriteInt64(stream, segmentCapacityBits);
 				WriteInt64(stream, committedBitLength);
 				WriteCode(stream, writerToken);
 				WriteCode(stream, tail);
@@ -140,6 +149,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// </summary>
 		/// <param name="bytes">The encoded bytes. Must not be null.</param>
 		/// <param name="incarnationId">The decoded incarnation.</param>
+		/// <param name="segmentCapacityBits">The decoded segment capacity fixed at creation.</param>
 		/// <param name="committedBitLength">The decoded committed length.</param>
 		/// <param name="tail">The decoded bits of the unfinished block.</param>
 		/// <param name="openSegmentChecksum">The decoded checksum of the committed bytes
@@ -150,6 +160,7 @@ namespace BigRedProf.Data.Storage.Log
 		public static Code DecodeManifest(
 			byte[] bytes,
 			out Guid incarnationId,
+			out long segmentCapacityBits,
 			out long committedBitLength,
 			out Code tail,
 			out Multihash openSegmentChecksum,
@@ -164,6 +175,14 @@ namespace BigRedProf.Data.Storage.Log
 				RequireMagic(stream, ManifestMagic, "manifest");
 				RequireVersion(stream, "manifest");
 				incarnationId = ReadGuid(stream);
+				segmentCapacityBits = ReadInt64(stream);
+				if(segmentCapacityBits <= 0)
+				{
+					throw new LogCorruptStorageException(
+						"The stored segment capacity is not a positive bit count."
+					);
+				}
+
 				committedBitLength = ReadInt64(stream);
 				if(committedBitLength < 0)
 				{
@@ -182,66 +201,9 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
-		/// Encodes sealed-segment digest evidence.
-		/// </summary>
-		/// <param name="digests">The digests. Must not be null.</param>
-		/// <returns>The encoded bytes.</returns>
-		public static byte[] EncodeDigests(SegmentDigests digests)
-		{
-			if(digests == null)
-				throw new ArgumentNullException(nameof(digests));
-
-			using(MemoryStream stream = new MemoryStream())
-			{
-				WriteBytes(stream, DigestMagic);
-				WriteInt32(stream, FormatVersion);
-				WriteInt64(stream, digests.SegmentNumber);
-				WriteDigest(stream, digests.Content);
-				WriteDigest(stream, digests.Parent);
-				WriteDigest(stream, digests.Head);
-				return Seal(stream);
-			}
-		}
-
-		/// <summary>
-		/// Decodes sealed-segment digest evidence.
-		/// </summary>
-		/// <param name="bytes">The encoded bytes. Must not be null.</param>
-		/// <param name="expectedSegmentNumber">The segment number the file must name.</param>
-		/// <returns>The digests.</returns>
-		public static SegmentDigests DecodeDigests(
-			byte[] bytes,
-			long expectedSegmentNumber
-		)
-		{
-			if(bytes == null)
-				throw new ArgumentNullException(nameof(bytes));
-
-			using(MemoryStream stream = Unseal(bytes))
-			{
-				RequireMagic(stream, DigestMagic, "digest");
-				RequireVersion(stream, "digest");
-				long segmentNumber = ReadInt64(stream);
-				if(segmentNumber != expectedSegmentNumber)
-				{
-					throw new LogCorruptStorageException(
-						"The stored digest record names a different segment."
-					);
-				}
-
-				Multihash content = ReadDigest(stream);
-				Multihash parent = ReadDigest(stream);
-				Multihash head = ReadDigest(stream);
-				RequireEnd(stream, "digest");
-				return new SegmentDigests(segmentNumber, content, parent, head);
-			}
-		}
-
-		/// <summary>
 		/// Encodes the automatic content checksum captured the instant a segment seals.
-		/// Distinct from <see cref="EncodeDigests"/>, which stores opt-in replication
-		/// evidence; this record exists purely so a later read can re-verify a sealed
-		/// segment it has not yet checked in this incarnation.
+		/// This record exists purely so a later read can re-verify a sealed segment it
+		/// has not yet checked in this incarnation.
 		/// </summary>
 		/// <param name="segmentNumber">The zero-based sealed segment number.</param>
 		/// <param name="checksum">The segment's content checksum. Must not be null.</param>

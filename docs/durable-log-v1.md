@@ -41,11 +41,11 @@ The eleven decisions below are the agreed design. **Must** denotes a requirement
 | # | Agreed decision | Consequence |
 |---|---|---|
 | 1 | Continuous bits | An append is atomic. Its boundaries have no lasting logical meaning. |
-| 2 | Logical segments | Each log fixes its segment capacity in content bits. All replicas use those boundaries. Metadata consumes no offsets. |
+| 2 | Logical segments | *(Amended by [data#130](https://github.com/BigRedProf/data/issues/130), Dec 29, 2026 — see [§5](#integrity-v2).)* Segment capacity is disk-provider configuration, not part of a Log's identity: a Log's definition carries no capacity, so replicas on different providers need not agree on one to be the same Log. A disk replica fixes its capacity at creation and persists it immutably in its manifest. Metadata consumes no offsets. |
 | 3 | Durability | Recovery yields an ordered prefix of complete appends containing all acknowledged and visible content. |
 | 4 | Conditional append | Callers can supply an expected bit offset or omit it. The provider always checks one. |
 | 5 | Identity | Valid replicas with the same log ID agree wherever they overlap. A potentially lossy restart of authoritative writing uses a new ID. |
-| 6 | Integrity | Sealed segments carry content, parent, and cumulative head digests. A bookmark checksum depends only on the exact prefix under the agreed checksum scheme. |
+| 6 | Integrity | *(Amended by [data#130](https://github.com/BigRedProf/data/issues/130), Dec 29, 2026 — see [§5](#integrity-v2).)* A bookmark checksum depends only on the exact prefix under the agreed, versioned checksum scheme (integrity v2, a history tree, by default; v1, whole-prefix, stays readable). Segment digests are gone; the disk provider's own per-segment checksums ([data#166](https://github.com/BigRedProf/data/issues/166)/[#168](https://github.com/BigRedProf/data/issues/168)) are a separate, physical-storage concern. |
 | 7 | Provider boundary | Shared code defines segmentation, verification, following, and replication. Providers enforce storage guarantees and persist segment metadata. |
 | 8 | Single writer | One active writing session per replica. Operations assigns authority across replicas. |
 | 9 | Following | Independent readers can wait at the current end, including while no writer exists. |
@@ -54,10 +54,10 @@ The eleven decisions below are the agreed design. **Must** denotes a requirement
 
 ### Vocabulary and invariants
 
-- **Log** — One immutable definition and a growing bit sequence. The definition includes a unique ID and positive segment capacity. Versioned integrity rules must be known to all replicas. The log contains no application labels.
+- **Log** — One immutable definition and a growing bit sequence. The definition includes a unique ID and a versioned integrity scheme, which must be known to all replicas. The log contains no application labels. *(Amended by [data#130](https://github.com/BigRedProf/data/issues/130): segment capacity is no longer part of the definition — see [§5](#integrity-v2).)*
 - **Replica** — A stored copy of a prefix beginning at zero, identified operationally by its location and log ID. The provider owns its committed length, current writer token, and local session state. A separate replica GUID is unnecessary for v1.
 - **Offset** — The count of preceding bits. Offset zero precedes the first bit. Length `L` means bits in the half-open range `[0, L)` are committed. A bookmark at `L` resumes with bit `L`.
-- **Segment** — A zero-based logical range of capacity `S`. For bit `p`, the segment number is `p / S` using integer division and the position within it is `p % S`. At length `L`, there are `L / S` sealed segments and `L % S` bits in an optional partial segment. An exact multiple creates no empty segment.
+- **Segment** — A disk-provider storage unit, not part of a Log's identity. A zero-based logical range of capacity `S`, fixed by the disk replica at creation and persisted in its manifest. For bit `p`, the segment number is `p / S` using integer division and the position within it is `p % S`. At length `L`, there are `L / S` sealed segments and `L % S` bits in an optional partial segment. An exact multiple creates no empty segment.
 - **Bookmark** — A log ID, an exclusive end offset and a checksum of that prefix. Stories can add story identity or editions above this layer. A bookmark asserts content, without promising that another copy exists.
 
 Use checked nonnegative 64-bit arithmetic for lengths, offsets and segment numbers. Validate ranges by subtraction before addition. Individual `Code` lengths are 32-bit and bounded by [Core's Code.MaxLength](https://github.com/BigRedProf/data/blob/main/src/Core/Code.cs), currently 1,000,000,000 bits. Stream larger ranges in chunks. A 1 GiB segment contains 8,589,934,592 bits and cannot fit in one `Code`.
@@ -160,25 +160,29 @@ Never recycle grants in a fencing protocol. With T → U → T, a delayed admini
 
 | Question | Evidence | Cost and limitation |
 |---|---|---|
-| Do two replicas report the same sealed history? | Compare trusted cumulative heads at the same boundary under the same definition. | One comparison. Cached metadata cannot detect later damage to bytes. |
+| Do two replicas report the same sealed history? | Compare bookmark checksums at the same offset under the same definition. | One comparison. A remembered checksum (v2's tree) cannot detect later damage to bytes. |
 | Do prefixes contain the same bits across different layouts or IDs? | Compare the exact lengths and canonical prefix checksums under the same scheme. | A cold calculation may read the whole prefix. |
 | Are the stored bits still healthy? | Scrub by reading content and recalculating digests against trusted evidence. | Reads the inspected content. A fresh hash alone cannot prove original correctness. |
 
-### Sealed segments
+<a id="integrity-v2"></a>
 
-For segment `i`, calculate a content digest over its exact bits, take the prior **head** as its parent, and calculate a new head from the parent and current content digest. Start at a fixed versioned baseline. Store all three, including the redundant parent for independent inspection. The [appendix](#vectors) gives a proposed interoperable encoding.
+### Two schemes: v1 whole-prefix, v2 history tree (current default)
 
-A segment seals as soon as committed length reaches its end. Digest publication can lag. Return a pending or unavailable state for missing evidence, never a fabricated match. On restart, validate metadata against the definition and committed extent. Recompute missing entries from protected committed content in order. An existing conflicting digest is evidence of possible damage. Quarantine the conflict and compare with independent evidence before repair.
+*(This subsection reflects the [data#130](https://github.com/BigRedProf/data/issues/130) decision, Dec 29, 2026, which amends decisions 2 and 6 above and superseded the single digest-chain scheme this section originally described.)* Two versioned integrity schemes exist, selected per Log by `LogDefinition.IntegrityVersion`. A replica must use the scheme its definition declares; a bookmark from one version must fail as a definition or checksum mismatch against the other, never match by accident.
 
-Persist derived metadata separately from the evidence needed to recover committed data. In particular, the provider must protect and check the active tail and commit state even when no full segment exists. Recomputing a missing digest from suspect bytes cannot substitute for that protection.
+**v1 — whole-prefix (`LogIntegrityProfile.WholePrefixVersion`).** A bookmark checksum is a single hash over the exact packed bits of `[0, offset)` plus the bit count (the [appendix](#vectors) gives the interoperable encoding). Computing it re-reads and re-hashes the entire prefix every time, so reading one Story back gets roughly four times slower each time its history doubles. Kept readable because nothing real had been written under it when v2 shipped; new Logs do not use it.
+
+**v2 — history tree (`LogIntegrityProfile.HistoryTreeVersion`/`CurrentVersion`, default for new Logs).** The prefix is cut into fixed-size leaves, each leaf hashed, and leaf hashes combined in pairs up to one root as in RFC 9162. A bookmark at offset `n` hashes a tag, `n`, the root over the full leaves before `n`, and the leftover bits after the last full leaf, with domain-separation tags distinguishing leaf, pair, empty-root and bookmark inputs. Each replica keeps its own tree in memory and extends it with only newly committed bits, so a bookmark after an append costs work proportional to the new bits, not the whole history; a newly opened replica still pays one full read to rebuild its tree. `VerifyAsync` never trusts the remembered tree — it always rereads storage, so damage to bits already counted is still caught. Growth proofs and damage-location queries are left out until something needs them.
+
+Segment digests — once stored per sealed logical segment and chained through a cumulative head — are removed: no caller outside bookmarks ever used them, and a bookmark now depends on the tree, never on segmentation. A disk replica still computes its own per-segment checksum ([data#166](https://github.com/BigRedProf/data/issues/166)/[#168](https://github.com/BigRedProf/data/issues/168)), but that is a physical-storage check local to one disk replica, unrelated to the portable bookmark checksum below.
 
 ### Bookmarks and audits
 
-A checksum covers exactly `[0, offset)` including the exact bit count. It excludes log ID, segment capacity, physical padding, writer token and all append or transfer boundaries. Validate a bookmark against its ID and offset before comparing checksums. Comparing *content* across IDs is a separate explicit operation.
+A checksum covers exactly `[0, offset)` including the exact bit count. It excludes log ID, segment capacity, physical padding, writer token and all append, segmentation or transfer boundaries. Validate a bookmark against its ID and offset before comparing checksums. Comparing *content* across IDs is a separate explicit operation.
 
-A chain of segment heads changes with segmentation. It cannot serve as the canonical bookmark checksum. Start with a streaming calculation. Cache verified results or accelerate repeated checks only if results remain identical across implementations. A full cold-prefix read is an explicit cost of the simple scheme. Measure it before choosing the release encoding.
+Under v1, a full cold-prefix read is an explicit cost of the whole-prefix scheme; cache verified results or accelerate repeated checks only if results remain identical across implementations. Under v2, a replica's remembered tree keeps a bookmark after an append roughly linear in the new bits rather than the whole prefix. Measure both before relying on any particular bookmark frequency.
 
-For two replicas, pick a common committed offset B. Compare the head at the last shared full boundary, then compare the remaining bits through B, or verify an independent bookmark at B. Report both lengths and the verified extent. A shorter matching replica is behind. A discrepancy in validated cumulative heads can be localized by binary search, then checked against actual content. Never report a metadata comparison as a completed scrub.
+For two replicas, pick a common committed offset B and compare bookmark checksums there, or verify an independent bookmark at B. Report both lengths and the verified extent. A shorter matching replica is behind. Locating exactly where two checksums at B first diverge needs a damage-location capability deliberately left out of this change (§5 above); for now, a discrepancy demands a direct comparison against actual content. Never report a metadata comparison as a completed scrub.
 
 <a id="replication"></a>
 
@@ -220,9 +224,8 @@ Target the same baseline as [BigRedProf.Data.Core](https://github.com/BigRedProf
 
 | Value | Members |
 |---|---|
-| `LogDefinition` | `Guid LogId`, `long SegmentCapacityBits`, `int IntegrityVersion` |
-| `LogBookmark` | `Guid LogId`, `long BitOffset`, `Multihash Checksum` (scheme fixed for v1) |
-| `SegmentDigests` | `long SegmentNumber`, `Multihash Content`, `Multihash Parent`, `Multihash Head` |
+| `LogDefinition` | `Guid LogId`, `int IntegrityVersion` *(amended by [data#130](https://github.com/BigRedProf/data/issues/130): segment capacity removed from the definition — see [§5](#integrity-v2))* |
+| `LogBookmark` | `Guid LogId`, `long BitOffset`, `Multihash Checksum` (scheme selected by the definition's `IntegrityVersion`) |
 | `WriterState` | `Code WriterToken`, `long CommittedBitLength`, read as one consistent snapshot by authorized management |
 
 ### Consumer surface
@@ -258,7 +261,6 @@ public interface ILogIntegrity
 {
 	ValueTask<LogBookmark> GetBookmarkAsync(long bitOffset, CancellationToken ct = default);
 	ValueTask VerifyAsync(LogBookmark bookmark, CancellationToken ct = default);
-	ValueTask<SegmentDigests> GetSegmentDigestsAsync(long segmentNumber, CancellationToken ct = default);
 }
 ```
 
@@ -324,8 +326,6 @@ public interface ILogReplica : IAsyncDisposable
 	ValueTask<IProviderWriter> AcquireWriterAsync(Code writerToken, CancellationToken ct);
 	ValueTask<WriterState> GetWriterStateAsync(CancellationToken ct);
 	ValueTask ChangeWriterAsync(Code expectedWriterToken, Code newWriterToken, CancellationToken ct);
-	ValueTask<SegmentDigests?> FindDigestsAsync(long segmentNumber, CancellationToken ct);
-	ValueTask StoreDigestsAsync(SegmentDigests digests, CancellationToken ct);
 	ValueTask DestroyAsync(CancellationToken ct);
 }
 
@@ -344,7 +344,6 @@ public interface IProviderWriter : IAsyncDisposable
 
 - **Acquisition** returns an exclusive session with a consistent starting length. Scope all writes to that session, across multiple provider objects and processes. A released or revoked handle cannot issue further commits.
 - **Exact reads** either return the whole requested committed range or fail. Never manufacture zeros for missing data. Shared code can sample length, cap a read, and safely read that immutable prefix. Notification support is an optional optimization.
-- **Digest storage** accepts only complete committed segments. A repeated identical write succeeds harmlessly. A conflicting write fails. A missing record and a damaged record must be distinguishable. Expose `SegmentDigests` as a reference type here.
 - **Administration** requires separate authority for grant replacement and destruction. A caller knowing the token has no inherent right to administer the replica. The high-level library assigns fresh IDs or explicitly invokes replication, preventing accidental reuse in ordinary creation.
 
 | Shared framework | Provider |
@@ -387,6 +386,8 @@ The disk provider's on-disk encoding is versioned independently of the integrity
 - **Write-once tail.** Format 1 rewrote an open segment's entire committed content on every append, so the cost of a small append grew with the open segment. Format 2 writes each append's bits once, at their final position, and never rewrites a committed byte afterward. A segment is divided into fixed-size blocks (4 KiB); a block that fills, or that reaches its segment's boundary, becomes *finished* and is written to the segment file. The bits of the still-open, unfinished block are instead carried directly in the manifest, which is replaced atomically on every commit as before. Recovery validates that the carried tail's length exactly accounts for the gap between the manifest's committed length and the finished bits the segment files hold.
 
 Both changes compose: the manifest's tail travels inside the same sealed, checksummed record as the committed length and writer token, so a torn or bit-flipped manifest is caught the same way whether or not a tail is present.
+
+*(Format 5, [data#130](https://github.com/BigRedProf/data/issues/130), Dec 29, 2026.)* `LogDefinition` no longer carries segment capacity (see [§5](#integrity-v2)), so the definition record no longer encodes it; a disk replica instead receives capacity as provider configuration at `CreateAsync` and persists it in the manifest, immutable thereafter, so `Recover` reads it back rather than trusting a caller-supplied value. The `digests/` folder and its per-segment digest records are removed along with it: a leftover `digests/` folder on open is rejected as corrupt storage rather than ignored or silently recreated. A log written under an earlier format is refused on open, as with every prior format bump.
 
 <a id="conformance"></a>
 
@@ -478,8 +479,8 @@ The eleven decisions in §1 do not settle the following details. These defaults 
 | Token replacement | Reject identical expected and replacement values. Close releases only the local session. | A successful change should actually invalidate the previous grant. |
 | Unknown outcomes | Fault the affected writer session and require reconciliation or explicit reacquisition. | Avoid silently replaying queued commands under changed assumptions. |
 | Replica coverage | Support prefixes starting at zero only. | Suffix-only archives need a trusted starting point and additional verification rules. |
-| Capacity | Require an explicit positive value on creation. Test non-byte-aligned capacities. | Keep performance tuning separate from correctness. |
-| Integrity profile | Evaluate the appendix profile against realistic bookmark frequency and prefix sizes before freezing it. | Exact-prefix checksums are portable, but frequent rescans could dominate cost. |
+| Capacity | *(Settled by [data#130](https://github.com/BigRedProf/data/issues/130): capacity is disk-provider configuration, not a Log-level default — see [§5](#integrity-v2).)* A disk replica requires an explicit positive value on creation, persisted immutably in its manifest. Test non-byte-aligned capacities. | Keep performance tuning separate from correctness and from Log identity. |
+| Integrity profile | *(Settled by [data#130](https://github.com/BigRedProf/data/issues/130).)* The appendix's whole-prefix profile rescans the entire prefix on every bookmark, costing roughly four times longer each time history doubles; the history tree adopted as v2 keeps that cost roughly linear in new bits instead — see [§5](#integrity-v2) and the lab's `read` experiment measurements on [data#170](https://github.com/BigRedProf/data/issues/170). | Exact-prefix checksums are portable, but frequent rescans dominated cost at realistic Story sizes. |
 | Package and API | Use the names in §7–8 as review sketches. | Confirm idioms, exception taxonomy, cancellation and serialization before publishing. |
 
 **Bookmark cost.** A Log append returns its exclusive end offset. Alice returns a Chronicle bookmark for that exact transaction boundary. A Log bookmark additionally requires the prefix checksum. Keep the explicit integrity operation and measure its cost. Never substitute an offset alone for verified prefix evidence during recovery. The Chronicle bookmark representation remains open.
@@ -489,7 +490,7 @@ The eleven decisions in §1 do not settle the following details. These defaults 
 
 ## Appendix. Candidate integrity profile and examples
 
-This appendix proposes one unambiguous reference encoding for comparing implementations. It is provisional. Persisting a format requires an explicit version decision. Use SHA-256 and expose the resulting digests as SHA-256 `Multihash` values. The inputs below use raw digest bytes without multihash prefixes or text encoding.
+This appendix documents **v1** (`LogIntegrityProfile.WholePrefixVersion`), the whole-prefix encoding below, kept readable per [§5](#integrity-v2) but no longer the default. **v2** (`HistoryTreeVersion`/`CurrentVersion`), the history tree described in §5, is a separate scheme with its own domain-separated leaf, pair, empty-root and bookmark hashes and its own independent test vectors (`HistoryTreeTests`); it is not an extension of the encoding below. Use SHA-256 and expose the resulting digests as SHA-256 `Multihash` values. The inputs below use raw digest bytes without multihash prefixes or text encoding.
 
 - `H` hashes the concatenated byte strings in order. Each leading tag is exactly one byte, shown in hexadecimal.
 - `U(n)` is an unsigned eight-byte big-endian encoding of the nonnegative bit count. The API range remains limited to `long.MaxValue`.

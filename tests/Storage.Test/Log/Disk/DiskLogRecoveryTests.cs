@@ -18,7 +18,8 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				ILog log = await harness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
 					8,
-					token
+					token,
+					LogIntegrityProfile.WholePrefixVersion
 				);
 
 				await using(ILogWriter writer = await log.OpenWriterAsync(token))

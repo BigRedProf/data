@@ -18,12 +18,12 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 					LogTestHelpers.PrimaryLogId,
 					8
 				);
-				await harness.Provider.CreateAsync(definition, LogTestHelpers.EmptyToken());
+				await harness.Provider.CreateAsync(definition, 8, LogTestHelpers.EmptyToken());
 
 				await Assert.ThrowsAsync<ArgumentException>(
 					async () =>
 					{
-						await harness.Provider.CreateAsync(definition, LogTestHelpers.EmptyToken());
+						await harness.Provider.CreateAsync(definition, 8, LogTestHelpers.EmptyToken());
 					}
 				);
 			}

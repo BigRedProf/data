@@ -13,7 +13,6 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 		public static readonly Guid PrimaryLogId = new Guid("c1c10000-0000-4000-8000-000000000001");
 		public static readonly Guid SecondaryLogId = new Guid("c1c10000-0000-4000-8000-000000000002");
 		public static readonly Guid ConstituentCopyLogId = new Guid("c1c10000-0000-4000-8000-000000000003");
-		public const long SegmentCapacityBits = 4096;
 		public const string MutablePayloadSchemaId = "c1c1aaaa-0000-4000-8000-000000000001";
 		public const string ThrowingSchemaId = "c1c1aaaa-0000-4000-8000-000000000002";
 		public const string ZeroBitSchemaId = "c1c1aaaa-0000-4000-8000-000000000003";
@@ -82,7 +81,6 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 		{
 			LogDefinition definition = new LogDefinition(
 				logId,
-				SegmentCapacityBits,
 				LogIntegrityProfile.CurrentVersion
 			);
 			return await provider.CreateLogAsync(definition, writerToken);
