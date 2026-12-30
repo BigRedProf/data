@@ -17,7 +17,8 @@ namespace BigRedProf.Data.Storage.Test.Log
 				provider,
 				LogTestHelpers.PrimaryLogId,
 				8,
-				LogTestHelpers.EmptyToken()
+				LogTestHelpers.EmptyToken(),
+				LogIntegrityProfile.WholePrefixVersion
 			);
 
 			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -126,6 +127,45 @@ namespace BigRedProf.Data.Storage.Test.Log
 				async () =>
 				{
 					await second.Integrity.VerifyAsync(firstBookmark);
+				}
+			);
+		}
+
+		[Fact]
+		public async Task AV1BookmarkIsRejectedAgainstAV2LogWithTheSameBits()
+		{
+			MemoryLogProvider v1Provider = new MemoryLogProvider();
+			MemoryLogProvider v2Provider = new MemoryLogProvider();
+			ILog v1Log = await LogTestHelpers.CreateLogAsync(
+				v1Provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken(),
+				LogIntegrityProfile.WholePrefixVersion
+			);
+			ILog v2Log = await LogTestHelpers.CreateLogAsync(
+				v2Provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken(),
+				LogIntegrityProfile.HistoryTreeVersion
+			);
+
+			await using(ILogWriter v1Writer = await v1Log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				await v1Writer.AppendAsync(new Code("101110010100"));
+			}
+
+			await using(ILogWriter v2Writer = await v2Log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				await v2Writer.AppendAsync(new Code("101110010100"));
+			}
+
+			LogBookmark v1Bookmark = await v1Log.Integrity.GetBookmarkAsync(12);
+			await Assert.ThrowsAsync<LogIntegrityMismatchException>(
+				async () =>
+				{
+					await v2Log.Integrity.VerifyAsync(v1Bookmark);
 				}
 			);
 		}
@@ -242,7 +282,8 @@ namespace BigRedProf.Data.Storage.Test.Log
 				provider,
 				LogTestHelpers.PrimaryLogId,
 				8,
-				LogTestHelpers.EmptyToken()
+				LogTestHelpers.EmptyToken(),
+				LogIntegrityProfile.WholePrefixVersion
 			);
 
 			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))

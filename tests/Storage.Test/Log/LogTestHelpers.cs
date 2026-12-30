@@ -15,10 +15,11 @@ namespace BigRedProf.Data.Storage.Test.Log
 		#region functions
 		public static LogDefinition CreateDefinition(
 			Guid logId,
-			long segmentCapacityBits
+			long segmentCapacityBits,
+			int integrityVersion = LogIntegrityProfile.CurrentVersion
 		)
 		{
-			return new LogDefinition(logId, segmentCapacityBits, LogIntegrityProfile.CurrentVersion);
+			return new LogDefinition(logId, segmentCapacityBits, integrityVersion);
 		}
 
 		public static Code EmptyToken()
@@ -30,10 +31,11 @@ namespace BigRedProf.Data.Storage.Test.Log
 			MemoryLogProvider provider,
 			Guid logId,
 			long segmentCapacityBits,
-			Code writerToken
+			Code writerToken,
+			int integrityVersion = LogIntegrityProfile.CurrentVersion
 		)
 		{
-			LogDefinition definition = CreateDefinition(logId, segmentCapacityBits);
+			LogDefinition definition = CreateDefinition(logId, segmentCapacityBits, integrityVersion);
 			return await provider.CreateLogAsync(definition, writerToken);
 		}
 

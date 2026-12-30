@@ -16,7 +16,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// </summary>
 		/// <param name="logId">The unique log identifier. Must not be empty.</param>
 		/// <param name="segmentCapacityBits">The positive segment capacity, in bits.</param>
-		/// <param name="integrityVersion">The integrity profile version. Version 1 is the v1 SHA-256 profile.</param>
+		/// <param name="integrityVersion">The integrity profile version. See <see cref="LogIntegrityProfile"/>.</param>
 		public LogDefinition(
 			Guid logId,
 			long segmentCapacityBits,
@@ -34,11 +34,14 @@ namespace BigRedProf.Data.Storage.Log
 				);
 			}
 
-			if(integrityVersion != LogIntegrityProfile.CurrentVersion)
+			if(
+				integrityVersion != LogIntegrityProfile.WholePrefixVersion
+				&& integrityVersion != LogIntegrityProfile.HistoryTreeVersion
+			)
 			{
 				throw new ArgumentOutOfRangeException(
 					nameof(integrityVersion),
-					"Only integrity version 1 is supported."
+					"Only integrity versions 1 and 2 are supported."
 				);
 			}
 
