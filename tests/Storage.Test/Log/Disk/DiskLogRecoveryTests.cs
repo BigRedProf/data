@@ -202,6 +202,157 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 		}
 
 		[Fact]
+		public async Task SingleBitFlipAnywhereInASealedSegmentIsDetectedOnReopen()
+		{
+			// The #168 repro: a segment capacity that seals after exactly two 4 KiB
+			// appends (BlockBits is exactly 4 KiB), so by the time the log reopens the
+			// corrupted bytes sit in a sealed segment, not the open one already covered
+			// by SingleBitFlipAnywhereInTheOpenSegmentsCommittedRangeIsDetectedOnReopen.
+			const long segmentCapacityBits = 2 * DiskLogLayout.BlockBits;
+			byte[] contentBytes = new byte[DiskLogLayout.BlockBits / 8];
+			for(int i = 0; i < contentBytes.Length; ++i)
+				contentBytes[i] = (byte)(0xA5 ^ i);
+			Code content = new Code(contentBytes, (int)DiskLogLayout.BlockBits);
+
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					segmentCapacityBits,
+					LogTestHelpers.EmptyToken()
+				);
+
+				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					// First block leaves segment 0 open; the second seals it exactly.
+					await writer.AppendAsync(content);
+					await writer.AppendAsync(content);
+					// Third block lands in segment 1, which stays open on reopen.
+					await writer.AppendAsync(content);
+				}
+
+				string sealedSegmentPath = DiskLogLayout.GetSegmentPath(
+					harness.GetLogDirectory(LogTestHelpers.PrimaryLogId),
+					0
+				);
+				byte[] sealedBytes = File.ReadAllBytes(sealedSegmentPath);
+				Assert.Equal(contentBytes.Length * 2, sealedBytes.Length);
+				sealedBytes[100] ^= 0x01;
+				File.WriteAllBytes(sealedSegmentPath, sealedBytes);
+
+				harness.Reopen();
+				LogCorruptStorageException exception = await Assert.ThrowsAsync<LogCorruptStorageException>(
+					async () =>
+					{
+						await harness.Provider.OpenAsync(LogTestHelpers.PrimaryLogId);
+					}
+				);
+
+				Assert.Contains(LogTestHelpers.PrimaryLogId.ToString("N"), exception.Message);
+				Assert.Contains(sealedSegmentPath, exception.Message);
+			}
+		}
+
+		[Fact]
+		public async Task BitFlipInAnOlderSealedSegmentPassesReopenUnnoticedButIsCaughtOnFirstRead()
+		{
+			// Only the most recently sealed segment is re-verified eagerly on reopen
+			// (see SingleBitFlipAnywhereInASealedSegmentIsDetectedOnReopen). An older
+			// sealed segment is instead verified lazily, once, the first time a read
+			// touches it. Six one-block appends into a two-block segment seal segments
+			// 0, 1 and 2 in turn, with none left open, so segment 0 is an "older" sealed
+			// segment once segment 2 seals.
+			const long segmentCapacityBits = 2 * DiskLogLayout.BlockBits;
+			byte[] contentBytes = new byte[DiskLogLayout.BlockBits / 8];
+			for(int i = 0; i < contentBytes.Length; ++i)
+				contentBytes[i] = (byte)(0xA5 ^ i);
+			Code content = new Code(contentBytes, (int)DiskLogLayout.BlockBits);
+
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					segmentCapacityBits,
+					LogTestHelpers.EmptyToken()
+				);
+
+				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					for(int i = 0; i < 6; ++i)
+						await writer.AppendAsync(content);
+				}
+
+				string logDirectory = harness.GetLogDirectory(LogTestHelpers.PrimaryLogId);
+				string olderSealedSegmentPath = DiskLogLayout.GetSegmentPath(logDirectory, 0);
+				byte[] olderSealedBytes = File.ReadAllBytes(olderSealedSegmentPath);
+				olderSealedBytes[100] ^= 0x01;
+				File.WriteAllBytes(olderSealedSegmentPath, olderSealedBytes);
+
+				harness.Reopen();
+				ILog reopened = await harness.Provider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+				Assert.Equal(6 * DiskLogLayout.BlockBits, await reopened.GetCommittedBitLengthAsync());
+				ILogReplica replica = ((LogHandle)reopened).Replica;
+
+				LogCorruptStorageException exception = await Assert.ThrowsAsync<LogCorruptStorageException>(
+					async () =>
+					{
+						await replica.ReadExactlyAsync(0, (int)DiskLogLayout.BlockBits);
+					}
+				);
+
+				Assert.Contains(LogTestHelpers.PrimaryLogId.ToString("N"), exception.Message);
+				Assert.Contains(olderSealedSegmentPath, exception.Message);
+			}
+		}
+
+		[Fact]
+		public async Task AnOlderSealedSegmentIsNotReVerifiedOnASecondRead()
+		{
+			// Same setup as BitFlipInAnOlderSealedSegmentPassesReopenUnnoticedButIsCaughtOnFirstRead,
+			// but clean: the first read of segment 0 verifies it and caches the result for
+			// this incarnation. Corrupting segment 0 only after that first read, and then
+			// reading it again, proves the second read does not re-hash it: each sealed
+			// segment pays the verification cost at most once per incarnation.
+			const long segmentCapacityBits = 2 * DiskLogLayout.BlockBits;
+			byte[] contentBytes = new byte[DiskLogLayout.BlockBits / 8];
+			for(int i = 0; i < contentBytes.Length; ++i)
+				contentBytes[i] = (byte)(0xA5 ^ i);
+			Code content = new Code(contentBytes, (int)DiskLogLayout.BlockBits);
+
+			using(DiskLogTestHarness harness = new DiskLogTestHarness())
+			{
+				ILog log = await harness.CreateLogAsync(
+					LogTestHelpers.PrimaryLogId,
+					segmentCapacityBits,
+					LogTestHelpers.EmptyToken()
+				);
+
+				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+				{
+					for(int i = 0; i < 6; ++i)
+						await writer.AppendAsync(content);
+				}
+
+				string logDirectory = harness.GetLogDirectory(LogTestHelpers.PrimaryLogId);
+				string segmentPath = DiskLogLayout.GetSegmentPath(logDirectory, 0);
+
+				harness.Reopen();
+				ILog reopened = await harness.Provider.OpenLogAsync(LogTestHelpers.PrimaryLogId);
+				ILogReplica replica = ((LogHandle)reopened).Replica;
+
+				Code firstRead = await replica.ReadExactlyAsync(0, (int)DiskLogLayout.BlockBits);
+				Assert.Equal(content, firstRead);
+
+				byte[] segmentBytes = File.ReadAllBytes(segmentPath);
+				segmentBytes[100] ^= 0x01;
+				File.WriteAllBytes(segmentPath, segmentBytes);
+
+				Code secondRead = await replica.ReadExactlyAsync(0, (int)DiskLogLayout.BlockBits);
+				Assert.NotEqual(content, secondRead);
+			}
+		}
+
+		[Fact]
 		public async Task AppendDetectsACorruptedOpenSegmentPrefixBeforePublishingANewChecksum()
 		{
 			// Two blocks per segment so a full finished block lands in a segment that

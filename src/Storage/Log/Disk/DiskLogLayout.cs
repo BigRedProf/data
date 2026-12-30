@@ -14,6 +14,7 @@ namespace BigRedProf.Data.Storage.Log
 	/// logs/&lt;log-id&gt;/destroyed           durable destroyed marker
 	/// logs/&lt;log-id&gt;/segments/&lt;n&gt;      finished blocks of one logical segment, never rewritten
 	/// logs/&lt;log-id&gt;/digests/&lt;n&gt;       sealed-segment digest evidence
+	/// logs/&lt;log-id&gt;/segment-checksums/&lt;n&gt; automatic sealed-segment content checksum, write-once
 	/// logs/&lt;log-id&gt;/staging/            private append and metadata staging
 	/// .brp-disk-log.lock                 exclusive root lock; not a log artifact
 	///
@@ -29,6 +30,7 @@ namespace BigRedProf.Data.Storage.Log
 		internal const string DestroyedFileName = "destroyed";
 		internal const string SegmentsDirectoryName = "segments";
 		internal const string DigestsDirectoryName = "digests";
+		internal const string SegmentChecksumsDirectoryName = "segment-checksums";
 		internal const string StagingDirectoryName = "staging";
 		internal const string AccessProbeName = ".log-access-probe";
 		internal const string RootLockFileName = ".brp-disk-log.lock";
@@ -127,6 +129,16 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
+		/// Returns the automatic sealed-segment checksums directory path.
+		/// </summary>
+		/// <param name="logDirectory">The replica directory. Must not be null.</param>
+		/// <returns>The sealed-segment checksums directory path.</returns>
+		public static string GetSegmentChecksumsDirectory(string logDirectory)
+		{
+			return Path.Combine(logDirectory, SegmentChecksumsDirectoryName);
+		}
+
+		/// <summary>
 		/// Returns the staging directory path.
 		/// </summary>
 		/// <param name="logDirectory">The replica directory. Must not be null.</param>
@@ -166,6 +178,23 @@ namespace BigRedProf.Data.Storage.Log
 		{
 			return Path.Combine(
 				GetDigestsDirectory(logDirectory),
+				FormatSegmentName(segmentNumber)
+			);
+		}
+
+		/// <summary>
+		/// Returns the automatic checksum file path for one sealed segment.
+		/// </summary>
+		/// <param name="logDirectory">The replica directory. Must not be null.</param>
+		/// <param name="segmentNumber">The zero-based segment number.</param>
+		/// <returns>The sealed-segment checksum file path.</returns>
+		public static string GetSegmentChecksumPath(
+			string logDirectory,
+			long segmentNumber
+		)
+		{
+			return Path.Combine(
+				GetSegmentChecksumsDirectory(logDirectory),
 				FormatSegmentName(segmentNumber)
 			);
 		}
