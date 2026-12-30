@@ -6,14 +6,13 @@ using System.Security.Cryptography;
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
-	/// Binary encoding for disk-log definition, manifest, and digest records.
+	/// Binary encoding for disk-log definition, manifest, and segment-checksum records.
 	/// </summary>
 	internal static class DiskLogCodec
 	{
 		#region constants
 		private static readonly byte[] DefinitionMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'D' };
 		private static readonly byte[] ManifestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'M' };
-		private static readonly byte[] DigestMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'G' };
 		private static readonly byte[] SegmentChecksumMagic = new byte[] { (byte)'B', (byte)'R', (byte)'L', (byte)'C' };
 		private const int FormatVersion = 4;
 		private const int Sha256DigestByteCount = 32;
@@ -182,66 +181,9 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
-		/// Encodes sealed-segment digest evidence.
-		/// </summary>
-		/// <param name="digests">The digests. Must not be null.</param>
-		/// <returns>The encoded bytes.</returns>
-		public static byte[] EncodeDigests(SegmentDigests digests)
-		{
-			if(digests == null)
-				throw new ArgumentNullException(nameof(digests));
-
-			using(MemoryStream stream = new MemoryStream())
-			{
-				WriteBytes(stream, DigestMagic);
-				WriteInt32(stream, FormatVersion);
-				WriteInt64(stream, digests.SegmentNumber);
-				WriteDigest(stream, digests.Content);
-				WriteDigest(stream, digests.Parent);
-				WriteDigest(stream, digests.Head);
-				return Seal(stream);
-			}
-		}
-
-		/// <summary>
-		/// Decodes sealed-segment digest evidence.
-		/// </summary>
-		/// <param name="bytes">The encoded bytes. Must not be null.</param>
-		/// <param name="expectedSegmentNumber">The segment number the file must name.</param>
-		/// <returns>The digests.</returns>
-		public static SegmentDigests DecodeDigests(
-			byte[] bytes,
-			long expectedSegmentNumber
-		)
-		{
-			if(bytes == null)
-				throw new ArgumentNullException(nameof(bytes));
-
-			using(MemoryStream stream = Unseal(bytes))
-			{
-				RequireMagic(stream, DigestMagic, "digest");
-				RequireVersion(stream, "digest");
-				long segmentNumber = ReadInt64(stream);
-				if(segmentNumber != expectedSegmentNumber)
-				{
-					throw new LogCorruptStorageException(
-						"The stored digest record names a different segment."
-					);
-				}
-
-				Multihash content = ReadDigest(stream);
-				Multihash parent = ReadDigest(stream);
-				Multihash head = ReadDigest(stream);
-				RequireEnd(stream, "digest");
-				return new SegmentDigests(segmentNumber, content, parent, head);
-			}
-		}
-
-		/// <summary>
 		/// Encodes the automatic content checksum captured the instant a segment seals.
-		/// Distinct from <see cref="EncodeDigests"/>, which stores opt-in replication
-		/// evidence; this record exists purely so a later read can re-verify a sealed
-		/// segment it has not yet checked in this incarnation.
+		/// This record exists purely so a later read can re-verify a sealed segment it
+		/// has not yet checked in this incarnation.
 		/// </summary>
 		/// <param name="segmentNumber">The zero-based sealed segment number.</param>
 		/// <param name="checksum">The segment's content checksum. Must not be null.</param>

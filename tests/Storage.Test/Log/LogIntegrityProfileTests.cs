@@ -29,13 +29,11 @@ namespace BigRedProf.Data.Storage.Test.Log
 		}
 
 		[Fact]
-		public void SegmentDigestsMatchAppendixVectors()
+		public void SegmentContentAndBaselineMatchAppendixVectors()
 		{
 			Multihash baseline = LogIntegrityProfile.ComputeBaseline(8);
 			Multihash content0 = LogIntegrityProfile.ComputeSegmentContent(8, new Code("10111001"));
-			Multihash head0 = LogIntegrityProfile.ComputeHead(baseline, content0);
 			Multihash content1 = LogIntegrityProfile.ComputeSegmentContent(8, new Code("01001111"));
-			Multihash head1 = LogIntegrityProfile.ComputeHead(head0, content1);
 
 			Assert.Equal(
 				"4b7735f6f1a0cef18db371351b21e5fb694b89d3bd90731797ce797746c97dfc",
@@ -46,16 +44,8 @@ namespace BigRedProf.Data.Storage.Test.Log
 				LogTestHelpers.ToHex(content0.Digest)
 			);
 			Assert.Equal(
-				"6555de02aadedde973462f3fe56c5325c6dcb7ce8ce93bd21718ecc986f73ed2",
-				LogTestHelpers.ToHex(head0.Digest)
-			);
-			Assert.Equal(
 				"9c353213eed432bcde0ae30c24da7c5bf10a63debde94a5b66b6c50aca38f90c",
 				LogTestHelpers.ToHex(content1.Digest)
-			);
-			Assert.Equal(
-				"a96f87c71ed06229b6678754acdfc6beaba216da12ad6c437121948b14036500",
-				LogTestHelpers.ToHex(head1.Digest)
 			);
 		}
 

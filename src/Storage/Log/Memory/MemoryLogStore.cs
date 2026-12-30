@@ -16,7 +16,6 @@ namespace BigRedProf.Data.Storage.Log
 		private readonly LogDefinition _definition;
 		private readonly ILogFaultHook _faultHook;
 		private readonly LogBitBuffer _bits;
-		private readonly Dictionary<long, SegmentDigests> _digests;
 		private readonly List<Waiter> _waiters;
 		private Code _writerToken;
 		private Guid _activeSessionId;
@@ -47,7 +46,6 @@ namespace BigRedProf.Data.Storage.Log
 			_definition = definition;
 			_faultHook = faultHook;
 			_bits = new LogBitBuffer();
-			_digests = new Dictionary<long, SegmentDigests>();
 			_waiters = new List<Waiter>();
 			_writerToken = initialToken;
 			_activeSessionId = Guid.Empty;
@@ -241,7 +239,6 @@ namespace BigRedProf.Data.Storage.Log
 
 				long endOffset = LogSegmentMath.AddBitCount(_bits.Length, content.Length);
 				_bits.Append(content);
-				SealCompletedSegments();
 				WakeWaiters();
 				return endOffset;
 			}
@@ -291,82 +288,6 @@ namespace BigRedProf.Data.Storage.Log
 
 				_writerToken = newWriterToken;
 				_activeSessionId = Guid.Empty;
-			}
-		}
-
-		/// <summary>
-		/// Drops stored digest records so reconstruction can be tested.
-		/// </summary>
-		internal void ForgetDigests()
-		{
-			lock(_gate)
-			{
-				ThrowIfDestroyed();
-				_digests.Clear();
-			}
-		}
-
-		/// <summary>
-		/// Finds stored digests for a segment.
-		/// </summary>
-		/// <param name="segmentNumber">The zero-based segment number.</param>
-		/// <returns>The stored digests, or null.</returns>
-		public SegmentDigests? FindDigests(long segmentNumber)
-		{
-			if(segmentNumber < 0)
-			{
-				throw new LogInvalidRangeException(
-					"Segment number cannot be negative."
-				);
-			}
-
-			lock(_gate)
-			{
-				ThrowIfDestroyed();
-
-				SegmentDigests? digests;
-				if(_digests.TryGetValue(segmentNumber, out digests))
-					return digests;
-
-				return null;
-			}
-		}
-
-		/// <summary>
-		/// Stores digest evidence for a sealed segment.
-		/// </summary>
-		/// <param name="digests">The digests to store. Must not be null.</param>
-		public void StoreDigests(SegmentDigests digests)
-		{
-			if(digests == null)
-				throw new ArgumentNullException(nameof(digests));
-			lock(_gate)
-			{
-				ThrowIfDestroyed();
-
-				if(!LogSegmentMath.IsSegmentSealed(
-					digests.SegmentNumber,
-					_bits.Length,
-					_definition.SegmentCapacityBits
-				))
-				{
-					throw new LogInvalidRangeException(
-						"Digest evidence can be stored only for a sealed segment."
-					);
-				}
-
-				SegmentDigests? existing;
-				if(_digests.TryGetValue(digests.SegmentNumber, out existing) && existing != null)
-				{
-					if(existing.Equals(digests))
-						return;
-
-					throw new LogReplicaDivergedException(
-						"Stored segment digests conflict with the supplied evidence."
-					);
-				}
-
-				_digests[digests.SegmentNumber] = digests;
 			}
 		}
 
@@ -441,17 +362,6 @@ namespace BigRedProf.Data.Storage.Log
 				throw new LogDestroyedException();
 		}
 
-		/// <summary>
-		/// Computes and stores missing digests for newly sealed segments.
-		/// </summary>
-		public void EnsureSealedDigests()
-		{
-			lock(_gate)
-			{
-				ThrowIfDestroyed();
-				SealCompletedSegments();
-			}
-		}
 		#endregion
 
 		#region private methods
@@ -469,53 +379,6 @@ namespace BigRedProf.Data.Storage.Log
 			bytes[2] = (byte)(sessionNumber >> 16);
 			bytes[3] = (byte)(sessionNumber >> 24);
 			return new Guid(bytes);
-		}
-
-		private void SealCompletedSegments()
-		{
-			long sealedCount = LogSegmentMath.GetSealedSegmentCount(
-				_bits.Length,
-				_definition.SegmentCapacityBits
-			);
-
-			for(long segmentNumber = 0; segmentNumber < sealedCount; ++segmentNumber)
-			{
-				if(_digests.ContainsKey(segmentNumber))
-					continue;
-
-				_digests[segmentNumber] = ComputeSegmentDigests(segmentNumber);
-			}
-		}
-
-		private SegmentDigests ComputeSegmentDigests(long segmentNumber)
-		{
-			long startOffset = LogSegmentMath.GetSegmentStartOffset(
-				segmentNumber,
-				_definition.SegmentCapacityBits
-			);
-
-			Multihash content = LogIntegrityProfile.ComputeSegmentContent(
-				_definition.SegmentCapacityBits,
-				delegate(long relativeOffset, int bitCount)
-				{
-					long absoluteOffset = LogSegmentMath.AddBitCount(startOffset, relativeOffset);
-					return _bits.Read(absoluteOffset, bitCount);
-				}
-			);
-
-			Multihash parent;
-			if(segmentNumber == 0)
-			{
-				parent = LogIntegrityProfile.ComputeBaseline(_definition.SegmentCapacityBits);
-			}
-			else
-			{
-				SegmentDigests previous = _digests[segmentNumber - 1];
-				parent = previous.Head;
-			}
-
-			Multihash head = LogIntegrityProfile.ComputeHead(parent, content);
-			return new SegmentDigests(segmentNumber, content, parent, head);
 		}
 
 		private void WakeWaiters()

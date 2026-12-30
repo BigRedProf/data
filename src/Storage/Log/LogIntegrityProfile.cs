@@ -32,7 +32,6 @@ namespace BigRedProf.Data.Storage.Log
 
 		private const byte BaselineTag = 0x00;
 		private const byte ContentTag = 0x01;
-		private const byte HeadTag = 0x02;
 		private const byte BookmarkTag = 0x03;
 		private const byte OpenSegmentTag = 0x04;
 		#endregion
@@ -164,29 +163,6 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
-		/// Computes the cumulative head from a parent digest and a content digest.
-		/// </summary>
-		/// <param name="parent">The parent digest. Must not be null.</param>
-		/// <param name="content">The content digest. Must not be null.</param>
-		/// <returns>The head digest.</returns>
-		internal static Multihash ComputeHead(
-			Multihash parent,
-			Multihash content
-		)
-		{
-			if(parent == null)
-				throw new ArgumentNullException(nameof(parent));
-			if(content == null)
-				throw new ArgumentNullException(nameof(content));
-			byte[] input = Concat(
-				new byte[] { HeadTag },
-				parent.Digest,
-				content.Digest
-			);
-			return Hash(input);
-		}
-
-		/// <summary>
 		/// Computes the canonical bookmark checksum of an exact prefix.
 		/// </summary>
 		/// <param name="prefixBits">The prefix bits. Must not be null. The code length is the exclusive end offset.</param>
@@ -244,50 +220,6 @@ namespace BigRedProf.Data.Storage.Log
 					cancellationToken
 				).ConfigureAwait(false);
 				AppendBytes(sha256, EncodeUnsignedBigEndian(bitOffset));
-				return Finish(sha256);
-			}
-		}
-
-		/// <summary>
-		/// Computes a sealed-segment content digest by streaming bounded reads.
-		/// </summary>
-		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
-		/// <param name="chunkBits">The positive maximum bits per read.</param>
-		/// <param name="readBits">An async reader for ranges within the segment. Must not be null.</param>
-		/// <param name="afterChunkHashed">Optional callback invoked after each chunk is hashed and released.</param>
-		/// <param name="cancellationToken">The cancellation token.</param>
-		/// <returns>The content digest.</returns>
-		internal static async ValueTask<Multihash> ComputeSegmentContentAsync(
-			long segmentCapacityBits,
-			int chunkBits,
-			Func<long, int, CancellationToken, ValueTask<Code>> readBits,
-			Action? afterChunkHashed,
-			CancellationToken cancellationToken
-		)
-		{
-			if(readBits == null)
-				throw new ArgumentNullException(nameof(readBits));
-			if(segmentCapacityBits <= 0)
-			{
-				throw new ArgumentOutOfRangeException(
-					nameof(segmentCapacityBits),
-					"Segment capacity must be a positive bit count."
-				);
-			}
-
-			using(SHA256 sha256 = SHA256.Create())
-			{
-				AppendBytes(sha256, new byte[] { ContentTag });
-				AppendBytes(sha256, EncodeUnsignedBigEndian(segmentCapacityBits));
-				await AppendPackedBitsAsync(
-					sha256,
-					0,
-					segmentCapacityBits,
-					chunkBits,
-					readBits,
-					afterChunkHashed,
-					cancellationToken
-				).ConfigureAwait(false);
 				return Finish(sha256);
 			}
 		}

@@ -117,47 +117,6 @@ namespace BigRedProf.Data.Storage.Log
 			}
 		}
 
-		/// <inheritdoc/>
-		public async ValueTask<SegmentDigests> GetSegmentDigestsAsync(
-			long segmentNumber,
-			CancellationToken cancellationToken = default
-		)
-		{
-			if(segmentNumber < 0)
-			{
-				throw new LogInvalidRangeException(
-					"Segment number cannot be negative."
-				);
-			}
-
-			long committedBitLength = await _replica.GetCommittedBitLengthAsync(
-				cancellationToken
-			).ConfigureAwait(false);
-			if(!LogSegmentMath.IsSegmentSealed(
-				segmentNumber,
-				committedBitLength,
-				_replica.Definition.SegmentCapacityBits
-			))
-			{
-				throw new LogInvalidRangeException(
-					"Digest evidence is defined only for a sealed segment."
-				);
-			}
-
-			SegmentDigests? stored = await _replica.FindDigestsAsync(
-				segmentNumber,
-				cancellationToken
-			).ConfigureAwait(false);
-			if(stored != null)
-				return stored;
-
-			SegmentDigests computed = await ComputeSegmentDigestsAsync(
-				segmentNumber,
-				cancellationToken
-			).ConfigureAwait(false);
-			await _replica.StoreDigestsAsync(computed, cancellationToken).ConfigureAwait(false);
-			return computed;
-		}
 		#endregion
 
 		#region private methods
@@ -238,47 +197,6 @@ namespace BigRedProf.Data.Storage.Log
 				AfterChunkHashed,
 				cancellationToken
 			).ConfigureAwait(false);
-		}
-
-		private async ValueTask<SegmentDigests> ComputeSegmentDigestsAsync(
-			long segmentNumber,
-			CancellationToken cancellationToken
-		)
-		{
-			long startOffset = LogSegmentMath.GetSegmentStartOffset(
-				segmentNumber,
-				_replica.Definition.SegmentCapacityBits
-			);
-			Multihash content = await LogIntegrityProfile.ComputeSegmentContentAsync(
-				_replica.Definition.SegmentCapacityBits,
-				ReadChunkBits,
-				delegate(long relativeOffset, int bitCount, CancellationToken readCancellation)
-				{
-					long absoluteOffset = LogSegmentMath.AddBitCount(startOffset, relativeOffset);
-					return ReadReplicaBitsAsync(absoluteOffset, bitCount, readCancellation);
-				},
-				AfterChunkHashed,
-				cancellationToken
-			).ConfigureAwait(false);
-
-			Multihash parent;
-			if(segmentNumber == 0)
-			{
-				parent = LogIntegrityProfile.ComputeBaseline(
-					_replica.Definition.SegmentCapacityBits
-				);
-			}
-			else
-			{
-				SegmentDigests previous = await GetSegmentDigestsAsync(
-					segmentNumber - 1,
-					cancellationToken
-				).ConfigureAwait(false);
-				parent = previous.Head;
-			}
-
-			Multihash head = LogIntegrityProfile.ComputeHead(parent, content);
-			return new SegmentDigests(segmentNumber, content, parent, head);
 		}
 
 		private ValueTask<Code> ReadReplicaBitsAsync(

@@ -10,7 +10,7 @@ namespace BigRedProf.Data.Storage.Test.Log
 	{
 		#region integrity tests
 		[Fact]
-		public async Task WorkedExampleBookmarksAndSegmentDigestsMatchTheAppendix()
+		public async Task WorkedExampleBookmarksMatchTheAppendix()
 		{
 			MemoryLogProvider provider = new MemoryLogProvider();
 			ILog log = await LogTestHelpers.CreateLogAsync(
@@ -48,16 +48,6 @@ namespace BigRedProf.Data.Storage.Test.Log
 			Assert.Equal(
 				"46b866f65807282e129d3649fbd500a51827dc63618dea927b3d02e8bff7888b",
 				LogTestHelpers.ToHex(bookmark12.Checksum.Digest)
-			);
-
-			SegmentDigests segment0 = await log.Integrity.GetSegmentDigestsAsync(0);
-			Assert.Equal(
-				"93b3726875bfd1de6779c1b57a1dac4f455ca9d66506578a8898240bf39858da",
-				LogTestHelpers.ToHex(segment0.Content.Digest)
-			);
-			Assert.Equal(
-				"6555de02aadedde973462f3fe56c5325c6dcb7ce8ce93bd21718ecc986f73ed2",
-				LogTestHelpers.ToHex(segment0.Head.Digest)
 			);
 
 			await log.Integrity.VerifyAsync(bookmark12);
@@ -267,10 +257,6 @@ namespace BigRedProf.Data.Storage.Test.Log
 			LogBookmark firstBookmark = await first.Integrity.GetBookmarkAsync(12);
 			LogBookmark secondBookmark = await second.Integrity.GetBookmarkAsync(12);
 			Assert.Equal(firstBookmark.Checksum, secondBookmark.Checksum);
-
-			SegmentDigests firstSegment = await first.Integrity.GetSegmentDigestsAsync(0);
-			SegmentDigests secondSegment = await second.Integrity.GetSegmentDigestsAsync(0);
-			Assert.Equal(firstSegment.Head, secondSegment.Head);
 		}
 
 		[Fact]
@@ -302,17 +288,6 @@ namespace BigRedProf.Data.Storage.Test.Log
 			);
 			Assert.Equal(3, hook.ReadCount);
 			Assert.Equal(3, hook.HashedCount);
-			Assert.Equal(1, hook.MaxOutstandingChunks);
-
-			((MemoryLogReplica)((LogHandle)log).Replica).Store.ForgetDigests();
-			hook.Reset();
-			SegmentDigests segment0 = await log.Integrity.GetSegmentDigestsAsync(0);
-			Assert.Equal(
-				"93b3726875bfd1de6779c1b57a1dac4f455ca9d66506578a8898240bf39858da",
-				LogTestHelpers.ToHex(segment0.Content.Digest)
-			);
-			Assert.Equal(2, hook.ReadCount);
-			Assert.Equal(2, hook.HashedCount);
 			Assert.Equal(1, hook.MaxOutstandingChunks);
 		}
 		#endregion

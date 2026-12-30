@@ -34,16 +34,6 @@ namespace BigRedProf.Data.Storage.Log
 			CancellationToken cancellationToken = default
 		);
 
-		/// <summary>
-		/// Returns verified digest evidence for a sealed segment.
-		/// </summary>
-		/// <param name="segmentNumber">The zero-based segment number.</param>
-		/// <param name="cancellationToken">The cancellation token.</param>
-		/// <returns>The sealed segment digests.</returns>
-		ValueTask<SegmentDigests> GetSegmentDigestsAsync(
-			long segmentNumber,
-			CancellationToken cancellationToken = default
-		);
 		#endregion
 	}
 }
