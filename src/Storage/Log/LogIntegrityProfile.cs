@@ -3,24 +3,37 @@ using System;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// The provisional v1 SHA-256 integrity profile from the durable-log appendix.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal static class LogIntegrityProfile
+	[Experimental("BRPSTORAGE001")]
+	public static class LogIntegrityProfile
 	{
 		#region constants
 		/// <summary>
-		/// The only integrity version implemented by this profile.
+		/// Bookmarks hash the whole prefix. Every bookmark costs a read of all history before it.
 		/// </summary>
-		public const int CurrentVersion = 1;
+		public const int WholePrefixVersion = 1;
+
+		/// <summary>
+		/// Bookmarks come from a <see cref="HistoryTree"/> and cost one hash per level.
+		/// </summary>
+		public const int HistoryTreeVersion = 2;
+
+		/// <summary>
+		/// The version new Logs use.
+		/// </summary>
+		public const int CurrentVersion = HistoryTreeVersion;
 
 		private const byte BaselineTag = 0x00;
 		private const byte ContentTag = 0x01;
-		private const byte HeadTag = 0x02;
 		private const byte BookmarkTag = 0x03;
+		private const byte OpenSegmentTag = 0x04;
 		#endregion
 
 		#region functions
@@ -29,7 +42,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// </summary>
 		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
 		/// <returns>The baseline digest as a SHA-256 multihash.</returns>
-		public static Multihash ComputeBaseline(long segmentCapacityBits)
+		internal static Multihash ComputeBaseline(long segmentCapacityBits)
 		{
 			byte[] input = Concat(
 				new byte[] { BaselineTag },
@@ -44,7 +57,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
 		/// <param name="segmentBits">The exact segment bits. Must not be null and must have length equal to the capacity, unless the capacity exceeds <see cref="Code.MaxLength"/>.</param>
 		/// <returns>The content digest.</returns>
-		public static Multihash ComputeSegmentContent(
+		internal static Multihash ComputeSegmentContent(
 			long segmentCapacityBits,
 			Code segmentBits
 		)
@@ -82,7 +95,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
 		/// <param name="readBits">A reader for ranges within the segment. Must not be null.</param>
 		/// <returns>The content digest.</returns>
-		public static Multihash ComputeSegmentContent(
+		internal static Multihash ComputeSegmentContent(
 			long segmentCapacityBits,
 			Func<long, int, Code> readBits
 		)
@@ -107,26 +120,46 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
-		/// Computes the cumulative head from a parent digest and a content digest.
+		/// Computes the checksum of the committed bytes in the currently open (unsealed)
+		/// segment, so corruption there is detectable before the segment seals and
+		/// becomes eligible for <see cref="ComputeSegmentContent(long, Code)"/>.
 		/// </summary>
-		/// <param name="parent">The parent digest. Must not be null.</param>
-		/// <param name="content">The content digest. Must not be null.</param>
-		/// <returns>The head digest.</returns>
-		public static Multihash ComputeHead(
-			Multihash parent,
-			Multihash content
+		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
+		/// <param name="finishedBitsInSegment">The finished bit count within the open segment.</param>
+		/// <param name="readBits">A reader for ranges within the open segment. Must not be null.</param>
+		/// <returns>The open-segment checksum.</returns>
+		internal static Multihash ComputeOpenSegmentChecksum(
+			long segmentCapacityBits,
+			long finishedBitsInSegment,
+			Func<long, int, Code> readBits
 		)
 		{
-			if(parent == null)
-				throw new ArgumentNullException(nameof(parent));
-			if(content == null)
-				throw new ArgumentNullException(nameof(content));
-			byte[] input = Concat(
-				new byte[] { HeadTag },
-				parent.Digest,
-				content.Digest
-			);
-			return Hash(input);
+			if(readBits == null)
+				throw new ArgumentNullException(nameof(readBits));
+			if(segmentCapacityBits <= 0)
+			{
+				throw new ArgumentOutOfRangeException(
+					nameof(segmentCapacityBits),
+					"Segment capacity must be a positive bit count."
+				);
+			}
+
+			if(finishedBitsInSegment < 0)
+			{
+				throw new ArgumentOutOfRangeException(
+					nameof(finishedBitsInSegment),
+					"Finished bits cannot be negative."
+				);
+			}
+
+			using(SHA256 sha256 = SHA256.Create())
+			{
+				AppendBytes(sha256, new byte[] { OpenSegmentTag });
+				AppendBytes(sha256, EncodeUnsignedBigEndian(segmentCapacityBits));
+				AppendPackedBits(sha256, 0, finishedBitsInSegment, readBits);
+				AppendBytes(sha256, EncodeUnsignedBigEndian(finishedBitsInSegment));
+				return Finish(sha256);
+			}
 		}
 
 		/// <summary>
@@ -134,7 +167,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// </summary>
 		/// <param name="prefixBits">The prefix bits. Must not be null. The code length is the exclusive end offset.</param>
 		/// <returns>The bookmark checksum.</returns>
-		public static Multihash ComputeBookmarkChecksum(Code prefixBits)
+		internal static Multihash ComputeBookmarkChecksum(Code prefixBits)
 		{
 			if(prefixBits == null)
 				throw new ArgumentNullException(nameof(prefixBits));
@@ -156,7 +189,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// <param name="afterChunkHashed">Optional callback invoked after each chunk is hashed and released.</param>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>The bookmark checksum.</returns>
-		public static async ValueTask<Multihash> ComputeBookmarkChecksumAsync(
+		internal static async ValueTask<Multihash> ComputeBookmarkChecksumAsync(
 			long bitOffset,
 			int chunkBits,
 			Func<long, int, CancellationToken, ValueTask<Code>> readBits,
@@ -192,56 +225,12 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
-		/// Computes a sealed-segment content digest by streaming bounded reads.
-		/// </summary>
-		/// <param name="segmentCapacityBits">The positive segment capacity.</param>
-		/// <param name="chunkBits">The positive maximum bits per read.</param>
-		/// <param name="readBits">An async reader for ranges within the segment. Must not be null.</param>
-		/// <param name="afterChunkHashed">Optional callback invoked after each chunk is hashed and released.</param>
-		/// <param name="cancellationToken">The cancellation token.</param>
-		/// <returns>The content digest.</returns>
-		public static async ValueTask<Multihash> ComputeSegmentContentAsync(
-			long segmentCapacityBits,
-			int chunkBits,
-			Func<long, int, CancellationToken, ValueTask<Code>> readBits,
-			Action? afterChunkHashed,
-			CancellationToken cancellationToken
-		)
-		{
-			if(readBits == null)
-				throw new ArgumentNullException(nameof(readBits));
-			if(segmentCapacityBits <= 0)
-			{
-				throw new ArgumentOutOfRangeException(
-					nameof(segmentCapacityBits),
-					"Segment capacity must be a positive bit count."
-				);
-			}
-
-			using(SHA256 sha256 = SHA256.Create())
-			{
-				AppendBytes(sha256, new byte[] { ContentTag });
-				AppendBytes(sha256, EncodeUnsignedBigEndian(segmentCapacityBits));
-				await AppendPackedBitsAsync(
-					sha256,
-					0,
-					segmentCapacityBits,
-					chunkBits,
-					readBits,
-					afterChunkHashed,
-					cancellationToken
-				).ConfigureAwait(false);
-				return Finish(sha256);
-			}
-		}
-
-		/// <summary>
 		/// Computes the canonical bookmark checksum of the prefix <c>[0, bitOffset)</c>.
 		/// </summary>
 		/// <param name="bitOffset">The exclusive end offset. Must be nonnegative.</param>
 		/// <param name="readBits">A reader for committed ranges. Must not be null.</param>
 		/// <returns>The bookmark checksum.</returns>
-		public static Multihash ComputeBookmarkChecksum(
+		internal static Multihash ComputeBookmarkChecksum(
 			long bitOffset,
 			Func<long, int, Code> readBits
 		)
@@ -270,7 +259,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// </summary>
 		/// <param name="value">The nonnegative value.</param>
 		/// <returns>The eight-byte encoding.</returns>
-		public static byte[] EncodeUnsignedBigEndian(long value)
+		internal static byte[] EncodeUnsignedBigEndian(long value)
 		{
 			if(value < 0)
 			{

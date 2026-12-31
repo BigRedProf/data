@@ -26,7 +26,6 @@ namespace BigRedProf.Data.Storage.ChildProcessFixture
 
 			LogDefinition definition = new LogDefinition(
 				logId,
-				segmentCapacityBits,
 				LogIntegrityProfile.CurrentVersion
 			);
 			Code writerToken = new Code(0);
@@ -34,7 +33,7 @@ namespace BigRedProf.Data.Storage.ChildProcessFixture
 
 			using(DiskLogProvider provider = new DiskLogProvider(rootDirectory, hook))
 			{
-				ILog log = await provider.CreateLogAsync(definition, writerToken);
+				ILog log = await provider.CreateLogAsync(definition, segmentCapacityBits, writerToken);
 				await using(ILogWriter writer = await log.OpenWriterAsync(writerToken))
 				{
 					await writer.AppendAsync(ChildProcessFixtureProtocol.FirstTransaction);

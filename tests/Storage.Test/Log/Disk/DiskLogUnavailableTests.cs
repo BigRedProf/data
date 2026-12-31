@@ -63,34 +63,26 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 		}
 
 		[Fact]
-		public async Task UnreadableDigestRecordIsDistinctFromAMissingDigest()
+		public async Task LeftoverDigestsDirectoryIsRejectedOnOpen()
 		{
 			using(DiskLogTestHarness harness = new DiskLogTestHarness())
 			{
-				ILog log = await harness.CreateLogAsync(
+				await harness.CreateLogAsync(
 					LogTestHelpers.PrimaryLogId,
 					8,
 					LogTestHelpers.EmptyToken()
 				);
 
-				await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
-				{
-					await writer.AppendAsync(new Code("10111001"));
-				}
-
-				ILogReplica replica = ((LogHandle)log).Replica;
-				Assert.Null(await replica.FindDigestsAsync(0));
-
-				string digestPath = DiskLogLayout.GetDigestPath(
-					harness.GetLogDirectory(LogTestHelpers.PrimaryLogId),
-					0
+				string digestsDirectory = DiskLogLayout.GetDigestsDirectory(
+					harness.GetLogDirectory(LogTestHelpers.PrimaryLogId)
 				);
-				Directory.CreateDirectory(digestPath);
+				Directory.CreateDirectory(digestsDirectory);
 
-				await Assert.ThrowsAsync<LogUnavailableException>(
+				harness.Reopen();
+				await Assert.ThrowsAsync<LogCorruptStorageException>(
 					async () =>
 					{
-						await replica.FindDigestsAsync(0);
+						await harness.Provider.OpenAsync(LogTestHelpers.PrimaryLogId);
 					}
 				);
 			}

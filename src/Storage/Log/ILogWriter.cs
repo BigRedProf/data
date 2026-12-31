@@ -2,13 +2,16 @@ using BigRedProf.Data.Core;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// An exclusive writer session on one log handle.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal interface ILogWriter : IAsyncDisposable
+	[Experimental("BRPSTORAGE001")]
+	public interface ILogWriter : IAsyncDisposable
 	{
 		#region properties
 		/// <summary>

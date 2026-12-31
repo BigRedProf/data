@@ -146,16 +146,6 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 				}
 
 				Assert.Equal(payloadLength, await log.GetCommittedBitLengthAsync());
-				SegmentDigests sealedSegment = await log.Integrity.GetSegmentDigestsAsync(0);
-				Assert.Equal(0, sealedSegment.SegmentNumber);
-
-				long unsealedSegmentNumber = payloadLength / capacity;
-				await Assert.ThrowsAsync<LogInvalidRangeException>(
-					async () =>
-					{
-						await log.Integrity.GetSegmentDigestsAsync(unsealedSegmentNumber);
-					}
-				);
 			}
 		}
 

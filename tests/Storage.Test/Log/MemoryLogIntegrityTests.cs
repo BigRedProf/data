@@ -10,14 +10,15 @@ namespace BigRedProf.Data.Storage.Test.Log
 	{
 		#region integrity tests
 		[Fact]
-		public async Task WorkedExampleBookmarksAndSegmentDigestsMatchTheAppendix()
+		public async Task WorkedExampleBookmarksMatchTheAppendix()
 		{
 			MemoryLogProvider provider = new MemoryLogProvider();
 			ILog log = await LogTestHelpers.CreateLogAsync(
 				provider,
 				LogTestHelpers.PrimaryLogId,
 				8,
-				LogTestHelpers.EmptyToken()
+				LogTestHelpers.EmptyToken(),
+				LogIntegrityProfile.WholePrefixVersion
 			);
 
 			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -47,16 +48,6 @@ namespace BigRedProf.Data.Storage.Test.Log
 			Assert.Equal(
 				"46b866f65807282e129d3649fbd500a51827dc63618dea927b3d02e8bff7888b",
 				LogTestHelpers.ToHex(bookmark12.Checksum.Digest)
-			);
-
-			SegmentDigests segment0 = await log.Integrity.GetSegmentDigestsAsync(0);
-			Assert.Equal(
-				"93b3726875bfd1de6779c1b57a1dac4f455ca9d66506578a8898240bf39858da",
-				LogTestHelpers.ToHex(segment0.Content.Digest)
-			);
-			Assert.Equal(
-				"6555de02aadedde973462f3fe56c5325c6dcb7ce8ce93bd21718ecc986f73ed2",
-				LogTestHelpers.ToHex(segment0.Head.Digest)
 			);
 
 			await log.Integrity.VerifyAsync(bookmark12);
@@ -126,6 +117,45 @@ namespace BigRedProf.Data.Storage.Test.Log
 				async () =>
 				{
 					await second.Integrity.VerifyAsync(firstBookmark);
+				}
+			);
+		}
+
+		[Fact]
+		public async Task AV1BookmarkIsRejectedAgainstAV2LogWithTheSameBits()
+		{
+			MemoryLogProvider v1Provider = new MemoryLogProvider();
+			MemoryLogProvider v2Provider = new MemoryLogProvider();
+			ILog v1Log = await LogTestHelpers.CreateLogAsync(
+				v1Provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken(),
+				LogIntegrityProfile.WholePrefixVersion
+			);
+			ILog v2Log = await LogTestHelpers.CreateLogAsync(
+				v2Provider,
+				LogTestHelpers.PrimaryLogId,
+				8,
+				LogTestHelpers.EmptyToken(),
+				LogIntegrityProfile.HistoryTreeVersion
+			);
+
+			await using(ILogWriter v1Writer = await v1Log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				await v1Writer.AppendAsync(new Code("101110010100"));
+			}
+
+			await using(ILogWriter v2Writer = await v2Log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
+			{
+				await v2Writer.AppendAsync(new Code("101110010100"));
+			}
+
+			LogBookmark v1Bookmark = await v1Log.Integrity.GetBookmarkAsync(12);
+			await Assert.ThrowsAsync<LogIntegrityMismatchException>(
+				async () =>
+				{
+					await v2Log.Integrity.VerifyAsync(v1Bookmark);
 				}
 			);
 		}
@@ -227,10 +257,6 @@ namespace BigRedProf.Data.Storage.Test.Log
 			LogBookmark firstBookmark = await first.Integrity.GetBookmarkAsync(12);
 			LogBookmark secondBookmark = await second.Integrity.GetBookmarkAsync(12);
 			Assert.Equal(firstBookmark.Checksum, secondBookmark.Checksum);
-
-			SegmentDigests firstSegment = await first.Integrity.GetSegmentDigestsAsync(0);
-			SegmentDigests secondSegment = await second.Integrity.GetSegmentDigestsAsync(0);
-			Assert.Equal(firstSegment.Head, secondSegment.Head);
 		}
 
 		[Fact]
@@ -242,7 +268,8 @@ namespace BigRedProf.Data.Storage.Test.Log
 				provider,
 				LogTestHelpers.PrimaryLogId,
 				8,
-				LogTestHelpers.EmptyToken()
+				LogTestHelpers.EmptyToken(),
+				LogIntegrityProfile.WholePrefixVersion
 			);
 
 			await using(ILogWriter writer = await log.OpenWriterAsync(LogTestHelpers.EmptyToken()))
@@ -261,17 +288,6 @@ namespace BigRedProf.Data.Storage.Test.Log
 			);
 			Assert.Equal(3, hook.ReadCount);
 			Assert.Equal(3, hook.HashedCount);
-			Assert.Equal(1, hook.MaxOutstandingChunks);
-
-			((MemoryLogReplica)((LogHandle)log).Replica).Store.ForgetDigests();
-			hook.Reset();
-			SegmentDigests segment0 = await log.Integrity.GetSegmentDigestsAsync(0);
-			Assert.Equal(
-				"93b3726875bfd1de6779c1b57a1dac4f455ca9d66506578a8898240bf39858da",
-				LogTestHelpers.ToHex(segment0.Content.Digest)
-			);
-			Assert.Equal(2, hook.ReadCount);
-			Assert.Equal(2, hook.HashedCount);
 			Assert.Equal(1, hook.MaxOutstandingChunks);
 		}
 		#endregion

@@ -3,13 +3,16 @@ using BigRedProf.Data.Storage.Log;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Stories
 {
 	/// <summary>
 	/// A log with an agreement about how to read its bits as a sequence of models.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class Story
+	[Experimental("BRPSTORAGE001")]
+	public sealed class Story
 	{
 		#region fields
 		private readonly ILog _log;

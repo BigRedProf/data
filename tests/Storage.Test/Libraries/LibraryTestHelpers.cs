@@ -17,7 +17,6 @@ namespace BigRedProf.Data.Storage.Test.Libraries
 		public const string RestoreLibraryId = "restore";
 		public const string MemoryLogProviderKind = "memory-log";
 		public const string MemoryVaultProviderKind = "memory-vault";
-		public const long SegmentCapacityBits = 64;
 
 		public static readonly Guid CopyALogId = new Guid("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 		public static readonly Guid CopyBLogId = new Guid("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
@@ -40,7 +39,7 @@ namespace BigRedProf.Data.Storage.Test.Libraries
 
 		public static LogDefinition CreateDefinition(Guid logId)
 		{
-			return new LogDefinition(logId, SegmentCapacityBits, LogIntegrityProfile.CurrentVersion);
+			return new LogDefinition(logId, LogIntegrityProfile.CurrentVersion);
 		}
 
 		public static async Task<ILog> CreateLogAsync(

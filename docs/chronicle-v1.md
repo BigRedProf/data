@@ -168,7 +168,7 @@ If transactions 148–150 contain only commentary, Scoring stays at 21. A transa
 
 Pack each transaction directly into the Chronicle Story under its agreed schema. Its structure delimits one complete transaction, for example by encoding an entry count and then that many entries. No outer Code length prefix is needed. Individual entries can have different application schemas, so the transaction format carries each payload length once.
 
-Participants agree on the schema for their scribbles. The Chronicle requires no schema declaration per constituent Story. Dana’s DraftScribe uses the agreed PackRat to produce a Code. The transaction packs that Code with [CodePackRat](../src/Core/Internal/PackRats/CodePackRat.cs), which writes the bit length followed by exactly those bits. An application can still choose the Datum schema when it wants explicit schema identifiers inside its payloads.
+Participants agree on the schema for their scribbles. Each constituent Story's `StoryDefinitions` record carries that schema identifier, recorded once when the Story is defined and never changed afterward (see [Story identifiers and tokens](#story-identifiers-and-tokens)). Dana’s DraftScribe uses the agreed PackRat to produce a Code. The transaction packs that Code with [CodePackRat](../src/Core/Internal/PackRats/CodePackRat.cs), which writes the bit length followed by exactly those bits. Constituent scribbles themselves carry no schema overhead; only the one-time definition does. An application can still choose the Datum schema when it wants explicit schema identifiers inside its payloads.
 
 Charlie knows the transaction format, the designated media resource history Story and its schema. He resolves each Story identifier and uses the Code length to skip unrelated payloads. He can therefore verify media obligations without a football PackRat. If he cannot resolve a token or interpret a required media decision, he can continue copying bits but cannot certify preservation through that transaction.
 
@@ -189,7 +189,13 @@ Genesis uses the ordinary transaction encoding and commit rules. Creation succee
 
 ## Story identifiers and tokens
 
-Alice declares pairs of a `TextTrail` and a short `Code` through the Chronicler. She can declare several before the first application transaction and add more as new Stories appear. Each Chronicle has its own mapping. A token identifies a Story within that Chronicle. It says nothing about the schema of the scribbles.
+Alice declares pairs of a `TextTrail` and a short `Code` through the Chronicler. She can declare several before the first application transaction and add more as new Stories appear. Each Chronicle has its own mapping. A token identifies a Story within that Chronicle.
+
+A constituent Story's definition also carries a mandatory schema identifier (a `Guid`), recorded once and packed unconditionally right after the TextTrail and token — no presence bit, since every definition has one. The schema is immutable: a later definition of the same Story with a different schema identifier is rejected exactly as any other redefinition is. `GetStorytellerAsync<T>` and `DraftScribe` reject a schema that disagrees with the one recorded for that Story, with a distinct mismatch outcome (`ChronicleSchemaMismatchException` in the current implementation). If a Storyteller opens before its Story is defined, the check happens when that definition replays through it, not at open time. Copying, verification and archival never resolve this schema, so they keep working without any application PackRat.
+
+This rule is specific to Chronicle constituent Stories. [Standalone Stories](story-v1.md) keep their existing external-agreement model and record no schema identifier of their own, and the Chronicle itself requires no application-level schema either — only its constituent Stories do.
+
+Genesis records the schema for both reserved Stories too: `StoryDefinitions` itself and `MediaResourceHistory` each carry their own protocol schema identifier (`ChronicleConstants.StoryDefinitionSchemaId` and `MediaResourceRecordSchemaId`), so the rule has no exception even at the protocol layer.
 
 Keep `StoryId` typed as `TextTrail` and use the tokenizer identifier on its field. This sketch uses proposed Chronicle names and the existing Data packing convention.
 
@@ -205,7 +211,7 @@ public Code Scribble { get; set; } = default!;
 
 - Use `TextTrail` value equality for token lookups. Compare ordered segments using ordinal string equality. The Core fix is tracked in [#125](https://github.com/BigRedProf/data/issues/125).
 - The Chronicler checks every StoryId when adding an entry. Throw for an unknown trail before appending any of the transaction. Never allocate a token implicitly on a lookup miss.
-- Keep definitions one-to-one and permanent. Reject conflicts in either direction. Use `DefineToken` and never reassign an existing binding.
+- Keep definitions one-to-one and permanent. Reject conflicts in either direction, including a redefinition that only changes the schema identifier. Use `DefineToken` and never reassign an existing binding.
 - Make definitions recoverable from the history before first use. A definition must be readable without resolving the very token it introduces. A reader starting at a bookmark can rebuild the mapping by replay or load a verified snapshot for that boundary. Never depend on the author's live tokenizer or on later history.
 
 Test recovery starting with only the universal binding. Replay Genesis with and without initial application definitions, then replay a later addition. Test a copy interrupted inside Genesis and a complete transaction missing the required first definition. Resolve a fresh instance of each trail. Verify that a second Chronicle can use the same token for a different trail, and that an unknown StoryId leaves the committed position unchanged.

@@ -31,14 +31,14 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 			{
 				genesisLength = await source.GetCommittedBitLengthAsync();
 				ChronicleDraft draft = created.CreateDraft();
-				draft.GetDraftScribe<bool>(
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
-				draft.GetDraftScribe<bool>(
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.CrowdId,
-					CoreSchema.Boolean
-				).Scribble(false);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(0));
 				await draft.PublishAsync();
 			}
 
@@ -54,10 +54,10 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 
 			await using(Chronicle opened = await Chronicle.OpenAsync(follower, piedPiper))
 			{
-				await using(IStoryteller<bool> gameTeller =
-					await opened.GetStorytellerAsync<bool>(
+				await using(IStoryteller<MutablePayload> gameTeller =
+					await opened.GetStorytellerAsync<MutablePayload>(
 						ChronicleTestHelpers.GameId,
-						CoreSchema.Boolean
+						ChronicleTestHelpers.MutablePayloadSchemaId
 					))
 				{
 					Assert.False(await gameTeller.HasScribbleForMeAsync());
@@ -85,7 +85,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				{
 					new ChronicleStoryDefinition(
 						ChronicleTestHelpers.ScoringId,
-						ChronicleTestHelpers.ScoringToken
+						ChronicleTestHelpers.ScoringToken,
+						new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 					)
 				}
 			))
@@ -152,10 +153,10 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 					Assert.Equal(8, teller.BitOffset);
 
 					ChronicleDraft crowd = chronicle.CreateDraft();
-					crowd.GetDraftScribe<bool>(
+					crowd.GetDraftScribe<MutablePayload>(
 						ChronicleTestHelpers.CrowdId,
-						CoreSchema.Boolean
-					).Scribble(true);
+						ChronicleTestHelpers.MutablePayloadSchemaId
+					).Scribble(new MutablePayload(1));
 					await crowd.PublishAsync();
 
 					Assert.False(await teller.HasScribbleForMeAsync());
@@ -257,35 +258,45 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				ChronicleTestHelpers.GameAndCrowdDefinitions()
 			))
 			{
+				TextTrail unknownStoryId = new TextTrail("Football", "UnknownPayload");
 				ChronicleDraft draft = writer.CreateDraft();
-				draft.GetDraftScribe<bool>(
+				draft.DefineToken(
+					unknownStoryId,
+					new Code("00001010"),
+					new Guid(ChronicleTestHelpers.UnknownPayloadSchemaId)
+				);
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(true);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(1));
 				draft.GetDraftScribe<Code>(
-					ChronicleTestHelpers.CrowdId,
+					unknownStoryId,
 					ChronicleTestHelpers.UnknownPayloadSchemaId
 				).Scribble(new Code("1010101"));
-				draft.GetDraftScribe<bool>(
+				draft.GetDraftScribe<MutablePayload>(
 					ChronicleTestHelpers.GameId,
-					CoreSchema.Boolean
-				).Scribble(false);
+					ChronicleTestHelpers.MutablePayloadSchemaId
+				).Scribble(new MutablePayload(0));
 				await draft.PublishAsync();
 			}
 
 			PiedPiper readerPiper = new PiedPiper();
 			readerPiper.RegisterCorePackRats();
+			readerPiper.RegisterPackRat(
+				new MutablePayloadPackRat(readerPiper),
+				ChronicleTestHelpers.MutablePayloadSchemaId
+			);
 			await using(Chronicle reader = await Chronicle.OpenAsync(log, readerPiper))
 			{
-				await using(IStoryteller<bool> teller =
-					await reader.GetStorytellerAsync<bool>(
+				await using(IStoryteller<MutablePayload> teller =
+					await reader.GetStorytellerAsync<MutablePayload>(
 						ChronicleTestHelpers.GameId,
-						CoreSchema.Boolean
+						ChronicleTestHelpers.MutablePayloadSchemaId
 					))
 				{
-					Assert.True(await teller.TellAsync());
-					Assert.False(await teller.TellAsync());
-					Assert.Equal(2, teller.BitOffset);
+					Assert.Equal(1, (await teller.TellAsync()).Value);
+					Assert.Equal(0, (await teller.TellAsync()).Value);
+					Assert.Equal(16, teller.BitOffset);
 				}
 			}
 		}
@@ -311,14 +322,14 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				for(int i = 0; i < 200; ++i)
 				{
 					ChronicleDraft draft = writer.CreateDraft();
-					draft.GetDraftScribe<bool>(
+					draft.GetDraftScribe<MutablePayload>(
 						ChronicleTestHelpers.GameId,
-						CoreSchema.Boolean
-					).Scribble((i % 2) == 0);
-					draft.GetDraftScribe<bool>(
+						ChronicleTestHelpers.MutablePayloadSchemaId
+					).Scribble(new MutablePayload((i % 2) == 0 ? 1 : 0));
+					draft.GetDraftScribe<MutablePayload>(
 						ChronicleTestHelpers.CrowdId,
-						CoreSchema.Boolean
-					).Scribble((i % 2) == 1);
+						ChronicleTestHelpers.MutablePayloadSchemaId
+					).Scribble(new MutablePayload((i % 2) == 1 ? 1 : 0));
 					await draft.PublishAsync();
 				}
 			}
@@ -329,19 +340,19 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				int readsAfterOpen = countingLog.ReadAvailableCount;
 				long bitsAfterOpen = countingLog.BitsRead;
 
-				await using(IStoryteller<bool> teller =
-					await reader.GetStorytellerAsync<bool>(
+				await using(IStoryteller<MutablePayload> teller =
+					await reader.GetStorytellerAsync<MutablePayload>(
 						ChronicleTestHelpers.GameId,
-						CoreSchema.Boolean
+						ChronicleTestHelpers.MutablePayloadSchemaId
 					))
 				{
 					for(int i = 0; i < 200; ++i)
 					{
-						bool value = await teller.TellAsync();
-						Assert.Equal((i % 2) == 0, value);
+						MutablePayload value = await teller.TellAsync();
+						Assert.Equal((i % 2) == 0 ? 1 : 0, value.Value);
 					}
 
-					Assert.Equal(200, teller.BitOffset);
+					Assert.Equal(200 * 8, teller.BitOffset);
 				}
 
 				long committed = await innerLog.GetCommittedBitLengthAsync();

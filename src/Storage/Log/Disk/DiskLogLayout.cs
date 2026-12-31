@@ -10,10 +10,10 @@ namespace BigRedProf.Data.Storage.Log
 	/// Layout under the provider root:
 	///
 	/// logs/&lt;log-id&gt;/definition          immutable definition and incarnation
-	/// logs/&lt;log-id&gt;/manifest            committed length and writer token
+	/// logs/&lt;log-id&gt;/manifest            committed length, writer token and unfinished block
 	/// logs/&lt;log-id&gt;/destroyed           durable destroyed marker
-	/// logs/&lt;log-id&gt;/segments/&lt;n&gt;      packed bits for one logical segment
-	/// logs/&lt;log-id&gt;/digests/&lt;n&gt;       sealed-segment digest evidence
+	/// logs/&lt;log-id&gt;/segments/&lt;n&gt;      finished blocks of one logical segment, never rewritten
+	/// logs/&lt;log-id&gt;/segment-checksums/&lt;n&gt; automatic sealed-segment content checksum, write-once
 	/// logs/&lt;log-id&gt;/staging/            private append and metadata staging
 	/// .brp-disk-log.lock                 exclusive root lock; not a log artifact
 	///
@@ -29,10 +29,16 @@ namespace BigRedProf.Data.Storage.Log
 		internal const string DestroyedFileName = "destroyed";
 		internal const string SegmentsDirectoryName = "segments";
 		internal const string DigestsDirectoryName = "digests";
+		internal const string SegmentChecksumsDirectoryName = "segment-checksums";
 		internal const string StagingDirectoryName = "staging";
 		internal const string AccessProbeName = ".log-access-probe";
 		internal const string RootLockFileName = ".brp-disk-log.lock";
-		internal const int StreamChunkBits = 64 * 1024;
+		internal const int StreamChunkBits = 8 * 1024 * 1024;
+
+		/// <summary>
+		/// The unit written to a segment file. Bits of an unfinished block live in the manifest.
+		/// </summary>
+		internal const int BlockBits = 4 * 1024 * 8;
 		#endregion
 
 		#region functions
@@ -112,13 +118,24 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
-		/// Returns the digests directory path.
+		/// Returns the path of a digests directory left over from a log opened before
+		/// segment digests were removed. No longer written; checked only for rejection.
 		/// </summary>
 		/// <param name="logDirectory">The replica directory. Must not be null.</param>
 		/// <returns>The digests directory path.</returns>
 		public static string GetDigestsDirectory(string logDirectory)
 		{
 			return Path.Combine(logDirectory, DigestsDirectoryName);
+		}
+
+		/// <summary>
+		/// Returns the automatic sealed-segment checksums directory path.
+		/// </summary>
+		/// <param name="logDirectory">The replica directory. Must not be null.</param>
+		/// <returns>The sealed-segment checksums directory path.</returns>
+		public static string GetSegmentChecksumsDirectory(string logDirectory)
+		{
+			return Path.Combine(logDirectory, SegmentChecksumsDirectoryName);
 		}
 
 		/// <summary>
@@ -149,18 +166,18 @@ namespace BigRedProf.Data.Storage.Log
 		}
 
 		/// <summary>
-		/// Returns the digest file path for one sealed segment.
+		/// Returns the automatic checksum file path for one sealed segment.
 		/// </summary>
 		/// <param name="logDirectory">The replica directory. Must not be null.</param>
 		/// <param name="segmentNumber">The zero-based segment number.</param>
-		/// <returns>The digest file path.</returns>
-		public static string GetDigestPath(
+		/// <returns>The sealed-segment checksum file path.</returns>
+		public static string GetSegmentChecksumPath(
 			string logDirectory,
 			long segmentNumber
 		)
 		{
 			return Path.Combine(
-				GetDigestsDirectory(logDirectory),
+				GetSegmentChecksumsDirectory(logDirectory),
 				FormatSegmentName(segmentNumber)
 			);
 		}

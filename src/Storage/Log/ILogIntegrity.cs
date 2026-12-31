@@ -1,12 +1,15 @@
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// Replica-bound integrity operations for bookmarks and sealed segments.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal interface ILogIntegrity
+	[Experimental("BRPSTORAGE001")]
+	public interface ILogIntegrity
 	{
 		#region methods
 		/// <summary>
@@ -31,16 +34,6 @@ namespace BigRedProf.Data.Storage.Log
 			CancellationToken cancellationToken = default
 		);
 
-		/// <summary>
-		/// Returns verified digest evidence for a sealed segment.
-		/// </summary>
-		/// <param name="segmentNumber">The zero-based segment number.</param>
-		/// <param name="cancellationToken">The cancellation token.</param>
-		/// <returns>The sealed segment digests.</returns>
-		ValueTask<SegmentDigests> GetSegmentDigestsAsync(
-			long segmentNumber,
-			CancellationToken cancellationToken = default
-		);
 		#endregion
 	}
 }

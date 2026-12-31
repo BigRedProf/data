@@ -13,6 +13,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		#region fields
 		private readonly Dictionary<TextTrail, Code> _trailToToken;
 		private readonly Dictionary<ChronicleTokenKey, TextTrail> _tokenToTrail;
+		private readonly Dictionary<TextTrail, Guid> _trailToSchema;
 		#endregion
 
 		#region constructors
@@ -23,19 +24,23 @@ namespace BigRedProf.Data.Storage.Chronicles
 		{
 			_trailToToken = new Dictionary<TextTrail, Code>();
 			_tokenToTrail = new Dictionary<ChronicleTokenKey, TextTrail>();
+			_trailToSchema = new Dictionary<TextTrail, Guid>();
 			DefineToken(
 				ChronicleConstants.StoryDefinitionsToken,
-				ChronicleConstants.StoryDefinitionsId
+				ChronicleConstants.StoryDefinitionsId,
+				new Guid(ChronicleConstants.StoryDefinitionSchemaId)
 			);
 		}
 
 		private ChronicleTokenTable(
 			Dictionary<TextTrail, Code> trailToToken,
-			Dictionary<ChronicleTokenKey, TextTrail> tokenToTrail
+			Dictionary<ChronicleTokenKey, TextTrail> tokenToTrail,
+			Dictionary<TextTrail, Guid> trailToSchema
 		)
 		{
 			_trailToToken = trailToToken;
 			_tokenToTrail = tokenToTrail;
+			_trailToSchema = trailToSchema;
 		}
 		#endregion
 
@@ -59,9 +64,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// </summary>
 		/// <param name="token">The token. Must not be null.</param>
 		/// <param name="storyId">The Story identifier. Must not be null.</param>
+		/// <param name="schemaId">The agreed schema of the Story's scribbles. Must not be empty.</param>
 		public void DefineToken(
 			Code token,
-			TextTrail storyId
+			TextTrail storyId,
+			Guid schemaId
 		)
 		{
 			if(token == null)
@@ -73,6 +80,13 @@ namespace BigRedProf.Data.Storage.Chronicles
 				throw new ArgumentException(
 					"A Story token must occupy at least one bit.",
 					nameof(token)
+				);
+			}
+			if(schemaId == Guid.Empty)
+			{
+				throw new ArgumentException(
+					"A Story's schema identifier cannot be empty.",
+					nameof(schemaId)
 				);
 			}
 
@@ -95,6 +109,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 			_trailToToken.Add(storyId, token);
 			_tokenToTrail.Add(key, storyId);
+			_trailToSchema.Add(storyId, schemaId);
 		}
 
 		/// <summary>
@@ -195,7 +210,11 @@ namespace BigRedProf.Data.Storage.Chronicles
 			foreach(KeyValuePair<ChronicleTokenKey, TextTrail> pair in _tokenToTrail)
 				tokenToTrail.Add(pair.Key, pair.Value);
 
-			return new ChronicleTokenTable(trailToToken, tokenToTrail);
+			Dictionary<TextTrail, Guid> trailToSchema = new Dictionary<TextTrail, Guid>();
+			foreach(KeyValuePair<TextTrail, Guid> pair in _trailToSchema)
+				trailToSchema.Add(pair.Key, pair.Value);
+
+			return new ChronicleTokenTable(trailToToken, tokenToTrail, trailToSchema);
 		}
 
 		/// <summary>
@@ -206,6 +225,36 @@ namespace BigRedProf.Data.Storage.Chronicles
 		{
 			Code token;
 			return TryGetToken(ChronicleConstants.MediaResourceHistoryId, out token);
+		}
+
+		/// <summary>
+		/// Returns the agreed schema of a Story, or null when this view has not bound it yet.
+		/// </summary>
+		/// <param name="storyId">The Story identifier. Must not be null.</param>
+		/// <returns>The schema identifier, or null.</returns>
+		public Guid? FindSchemaId(TextTrail storyId)
+		{
+			if(storyId == null)
+				throw new ArgumentNullException(nameof(storyId));
+
+			Guid schemaId;
+			return _trailToSchema.TryGetValue(storyId, out schemaId) ? schemaId : (Guid?)null;
+		}
+
+		/// <summary>
+		/// Throws when a caller brings a different schema from the one the Story recorded.
+		/// Does nothing when this view has not bound the Story yet.
+		/// </summary>
+		/// <param name="storyId">The Story identifier. Must not be null.</param>
+		/// <param name="schemaId">The caller's schema identifier.</param>
+		public void RequireSchema(
+			TextTrail storyId,
+			Guid schemaId
+		)
+		{
+			Guid? agreed = FindSchemaId(storyId);
+			if(agreed.HasValue && agreed.Value != schemaId)
+				throw new ChronicleSchemaMismatchException(storyId, agreed.Value, schemaId);
 		}
 		#endregion
 	}

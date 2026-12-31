@@ -143,7 +143,8 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 
 			ChronicleStoryDefinition gameDefinition = new ChronicleStoryDefinition(
 				ChronicleTestHelpers.GameId,
-				ChronicleTestHelpers.GameToken
+				ChronicleTestHelpers.GameToken,
+				new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 			);
 			Code scribble = ChronicleTestHelpers.PackModel(
 				piedPiper,
@@ -194,11 +195,13 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 
 			ChronicleStoryDefinition media = new ChronicleStoryDefinition(
 				ChronicleConstants.MediaResourceHistoryId,
-				ChronicleConstants.DefaultMediaResourceHistoryToken
+				ChronicleConstants.DefaultMediaResourceHistoryToken,
+				new Guid(ChronicleConstants.MediaResourceRecordSchemaId)
 			);
 			ChronicleStoryDefinition conflict = new ChronicleStoryDefinition(
 				ChronicleTestHelpers.GameId,
-				ChronicleConstants.DefaultMediaResourceHistoryToken
+				ChronicleConstants.DefaultMediaResourceHistoryToken,
+				new Guid(ChronicleTestHelpers.MutablePayloadSchemaId)
 			);
 			Code mediaScribble = ChronicleTestHelpers.PackModel(
 				piedPiper,

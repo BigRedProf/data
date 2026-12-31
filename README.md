@@ -45,6 +45,26 @@ to release, tag `v<major>.<minor>.<patch>` and push the tag. `task pack` builds
 the packages locally and deliberately cannot push. See
 [script/README.md](script/README.md) for the (short) script layer.
 
+## Experimental Storage package
+
+`BigRedProf.Data.Storage` is an **experimental** package. There is no API
+stability promise before v1 freeze. Public Storage types are marked
+`[Experimental("BRPSTORAGE001")]`, and the XML docs say experimental.
+Consumers that accept this surface suppress diagnostic `BRPSTORAGE001`.
+
+On `expedition-2`, MinVer labels untagged builds `0.x.y-expedition.N`
+(`0.12.0-expedition.0.<height>` from the current floor and height). Pack the
+prerelease packages, including Storage and its `BigRedProf.Data.Core`
+dependency, with:
+
+```bash
+task pack
+```
+
+That restores, builds Release, and runs
+`dotnet pack src/Data.sln -c Release --no-restore -o artifacts/packages`.
+Nothing in this command publishes to nuget.org.
+
 ## Glossary
 
 The full account, and the reasoning behind these names, is in

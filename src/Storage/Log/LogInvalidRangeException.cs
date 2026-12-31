@@ -1,11 +1,14 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// The request named an invalid range, definition, or overflowed a checked length.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class LogInvalidRangeException : LogException
+	[Experimental("BRPSTORAGE001")]
+	public sealed class LogInvalidRangeException : LogException
 	{
 		#region constructors
 		/// <summary>

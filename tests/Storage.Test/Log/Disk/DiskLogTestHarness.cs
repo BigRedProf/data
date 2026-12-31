@@ -59,11 +59,12 @@ namespace BigRedProf.Data.Storage.Test.Log.Disk
 		public async Task<ILog> CreateLogAsync(
 			Guid logId,
 			long segmentCapacityBits,
-			Code writerToken
+			Code writerToken,
+			int integrityVersion = LogIntegrityProfile.CurrentVersion
 		)
 		{
-			LogDefinition definition = LogTestHelpers.CreateDefinition(logId, segmentCapacityBits);
-			return await Provider.CreateLogAsync(definition, writerToken);
+			LogDefinition definition = LogTestHelpers.CreateDefinition(logId, segmentCapacityBits, integrityVersion);
+			return await Provider.CreateLogAsync(definition, segmentCapacityBits, writerToken);
 		}
 
 		public DiskLogProvider Reopen()

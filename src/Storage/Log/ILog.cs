@@ -1,13 +1,16 @@
 using BigRedProf.Data.Core;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// A consumer handle bound to one replica of a log.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal interface ILog
+	[Experimental("BRPSTORAGE001")]
+	public interface ILog
 	{
 		#region properties
 		/// <summary>

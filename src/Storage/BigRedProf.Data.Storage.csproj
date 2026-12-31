@@ -3,8 +3,19 @@
 	<PropertyGroup>
 		<TargetFramework>netstandard2.1</TargetFramework>
 		<Nullable>enable</Nullable>
-		<IsPackable>false</IsPackable>
+		<IsPackable>true</IsPackable>
 		<ImplicitUsings>disable</ImplicitUsings>
+		<!--
+		netstandard2.1 has no framework ExperimentalAttribute, so this project
+		polyfills it. The compiler still reports BRPSTORAGE001 inside this
+		assembly; suppress it here so the library can use its own public types.
+		Consumers suppress the same ID if they accept the experimental surface.
+		-->
+		<NoWarn>$(NoWarn);BRPSTORAGE001</NoWarn>
+
+		<Title>Data Storage Library</Title>
+		<Description>Experimental disk Log and Vault storage for BigRedProf codes. No API stability promise before v1 freeze.</Description>
+		<PackageTags>bigredprof;storage;log;vault;experimental</PackageTags>
 	</PropertyGroup>
 
 	<ItemGroup>

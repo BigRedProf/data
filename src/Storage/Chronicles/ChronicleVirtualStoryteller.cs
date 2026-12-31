@@ -18,6 +18,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		private readonly Chronicle _chronicle;
 		private readonly TextTrail _storyId;
 		private readonly PackRat<T> _packRat;
+		private readonly Guid _schemaId;
 		private readonly ChronicleTransactionReader _transactionReader;
 		private readonly Queue<Code> _pendingScribbles;
 		private readonly List<Code> _deliveredScribbles;
@@ -26,6 +27,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		private bool _hasCachedModel;
 		private T _cachedModel;
 		private int _cachedBitCount;
+		private ChronicleSchemaMismatchException? _fault;
 		private bool _disposed;
 		#endregion
 
@@ -36,10 +38,12 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// <param name="chronicle">The Chronicle. Must not be null.</param>
 		/// <param name="storyId">The constituent Story identifier. Must not be null.</param>
 		/// <param name="packRat">The resolved PackRat. Must not be null.</param>
+		/// <param name="schemaId">The schema the caller brought.</param>
 		public ChronicleVirtualStoryteller(
 			Chronicle chronicle,
 			TextTrail storyId,
 			PackRat<T> packRat,
+			Guid schemaId,
 			ChronicleTransactionReader transactionReader
 		)
 		{
@@ -54,6 +58,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			_chronicle = chronicle;
 			_storyId = storyId;
 			_packRat = packRat;
+			_schemaId = schemaId;
 			_transactionReader = transactionReader;
 			_pendingScribbles = new Queue<Code>();
 			_deliveredScribbles = new List<Code>();
@@ -66,6 +71,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			_hasCachedModel = false;
 			_cachedModel = default!;
 			_cachedBitCount = 0;
+			_fault = null;
 			_disposed = false;
 		}
 		#endregion
@@ -129,7 +135,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 			cancellationToken.ThrowIfCancellationRequested();
 
 			Code prefix = ConcatenateDeliveredPrefix();
-			Multihash checksum = LogIntegrityProfile.ComputeBookmarkChecksum(prefix);
+			Multihash checksum = ComputeChecksum(prefix);
 			LogBookmark bookmark = new LogBookmark(_logicalLogId, _bitOffset, checksum);
 			return new ValueTask<LogBookmark>(bookmark);
 		}
@@ -153,6 +159,9 @@ namespace BigRedProf.Data.Storage.Chronicles
 			CancellationToken cancellationToken
 		)
 		{
+			if(_fault != null)
+				throw _fault;
+
 			while(_pendingScribbles.Count == 0)
 			{
 				bool available = await _transactionReader.HasTransactionAsync(
@@ -186,6 +195,25 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 		private void EnqueueMatching(ChronicleTransaction transaction)
 		{
+			// The Story may have been defined after this Storyteller opened; the reader's own
+			// token table has caught up to exactly this transaction by now. Check unconditionally,
+			// not only when this transaction also carried a matching scribble, so a definition
+			// replaying alone (no scribble yet) still raises the mismatch immediately. Check
+			// before enqueueing anything from this transaction: a mismatched definition sharing
+			// a transaction with a scribble must not let that scribble reach the queue, where a
+			// caller that retries after catching the exception would decode it with the wrong
+			// PackRat instead of seeing the mismatch again. Latch the fault so the retry rethrows
+			// it directly rather than consuming the already-exhausted transaction stream.
+			try
+			{
+				_transactionReader.Tokens.RequireSchema(_storyId, _schemaId);
+			}
+			catch(ChronicleSchemaMismatchException fault)
+			{
+				_fault = fault;
+				throw;
+			}
+
 			for(int i = 0; i < transaction.Entries.Count; ++i)
 			{
 				ChronicleEntry entry = transaction.Entries[i];
@@ -214,6 +242,20 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 			Code[] parts = _deliveredScribbles.ToArray();
 			return ChronicleBitCodec.Concatenate(parts);
+		}
+
+		// Constituent Story bookmarks follow the Chronicle's integrity version, so a
+		// Story's bookmark means the same thing as the Chronicle Log it is virtual over.
+		private Multihash ComputeChecksum(Code prefix)
+		{
+			if(_chronicle.Log.Definition.IntegrityVersion == LogIntegrityProfile.HistoryTreeVersion)
+			{
+				HistoryTree tree = new HistoryTree();
+				tree.Append(prefix);
+				return tree.GetChecksum();
+			}
+
+			return LogIntegrityProfile.ComputeBookmarkChecksum(prefix);
 		}
 
 		private void ThrowIfDisposed()

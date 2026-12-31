@@ -6,14 +6,17 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using VaultStore = BigRedProf.Data.Storage.Vault.Vault;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Chronicles
 {
 	/// <summary>
 	/// A collection of Stories under a single authoritative chronology.
 	/// C1 covers Genesis, tokens, Drafts, publication and virtual readers.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class Chronicle : IAsyncDisposable
+	[Experimental("BRPSTORAGE001")]
+	public sealed class Chronicle : IAsyncDisposable
 	{
 		#region fields
 		private readonly object _gate;
@@ -146,7 +149,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// <param name="initialDefinitions">Optional application definitions after MediaResourceHistory.</param>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>A Chronicle whose Genesis has committed.</returns>
-		public static async ValueTask<Chronicle> CreateAsync(
+		internal static async ValueTask<Chronicle> CreateAsync(
 			ILog log,
 			IPiedPiper piedPiper,
 			Code writerToken,
@@ -185,11 +188,13 @@ namespace BigRedProf.Data.Storage.Chronicles
 
 			ChronicleStoryDefinition mediaDefinition = new ChronicleStoryDefinition(
 				ChronicleConstants.MediaResourceHistoryId,
-				mediaResourceHistoryToken
+				mediaResourceHistoryToken,
+				new Guid(ChronicleConstants.MediaResourceRecordSchemaId)
 			);
 			genesisTokens.DefineToken(
 				mediaResourceHistoryToken,
-				ChronicleConstants.MediaResourceHistoryId
+				ChronicleConstants.MediaResourceHistoryId,
+				mediaDefinition.SchemaId
 			);
 			genesisEntries.Add(
 				CreateDefinitionEntry(definitionPackRat, mediaDefinition)
@@ -208,7 +213,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 						);
 					}
 
-					genesisTokens.DefineToken(definition.Token, definition.StoryId);
+					genesisTokens.DefineToken(definition.Token, definition.StoryId, definition.SchemaId);
 					genesisEntries.Add(
 						CreateDefinitionEntry(definitionPackRat, definition)
 					);
@@ -432,7 +437,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// Returns the number of installed Story bindings, including StoryDefinitions.
 		/// </summary>
 		/// <returns>The binding count.</returns>
-		public int GetBindingCount()
+		internal int GetBindingCount()
 		{
 			lock(_gate)
 			{
@@ -471,11 +476,13 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// </summary>
 		/// <param name="storyId">The Story identifier. Must not be null.</param>
 		/// <param name="token">The token. Must not be null.</param>
+		/// <param name="schemaId">The agreed schema of the Story's scribbles. Must not be empty.</param>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>The bookmark of the definition transaction.</returns>
 		public async ValueTask<ChronicleBookmark> DefineTokenAsync(
 			TextTrail storyId,
 			Code token,
+			Guid schemaId,
 			CancellationToken cancellationToken = default
 		)
 		{
@@ -485,7 +492,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 				throw new ArgumentNullException(nameof(token));
 
 			ChronicleDraft draft = CreateDraft();
-			draft.DefineToken(storyId, token);
+			draft.DefineToken(storyId, token, schemaId);
 			return await draft.PublishAsync(cancellationToken).ConfigureAwait(false);
 		}
 
@@ -494,7 +501,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		/// </summary>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>A transaction reader.</returns>
-		public ValueTask<ChronicleTransactionReader> OpenTransactionReaderAsync(
+		internal ValueTask<ChronicleTransactionReader> OpenTransactionReaderAsync(
 			CancellationToken cancellationToken = default
 		)
 		{
@@ -520,8 +527,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 		{
 			if(storyId == null)
 				throw new ArgumentNullException(nameof(storyId));
-			if(_disposed)
-				throw new ObjectDisposedException(nameof(Chronicle));
+			RequireSchema(storyId, schemaId);
 
 			PackRat<T> packRat = _piedPiper.GetPackRat<T>(schemaId);
 			if(packRat == null)
@@ -540,9 +546,30 @@ namespace BigRedProf.Data.Storage.Chronicles
 				this,
 				storyId,
 				packRat,
+				schemaId,
 				transactionReader
 			);
 			return storyteller;
+		}
+
+		/// <summary>
+		/// Throws when <paramref name="schemaId"/> disagrees with the Story's recorded schema.
+		/// Does nothing when this Chronicle has not bound the Story yet, so a Storyteller can be
+		/// opened before its Story is defined; the check runs again when that definition is
+		/// replayed.
+		/// </summary>
+		/// <param name="storyId">The Story identifier. Must not be null.</param>
+		/// <param name="schemaId">The caller's schema identifier.</param>
+		internal void RequireSchema(
+			TextTrail storyId,
+			Guid schemaId
+		)
+		{
+			lock(_gate)
+			{
+				ThrowIfDisposedUnlocked();
+				_tokens.RequireSchema(storyId, schemaId);
+			}
 		}
 
 		internal ChronicleTokenTable CloneTokens()
@@ -843,7 +870,7 @@ namespace BigRedProf.Data.Storage.Chronicles
 						definitionPackRat,
 						draftEntry.Scribble
 					);
-					workingTokens.DefineToken(definition.Token, definition.StoryId);
+					workingTokens.DefineToken(definition.Token, definition.StoryId, definition.SchemaId);
 				}
 
 				if(draftEntry.StoryId.Equals(ChronicleConstants.MediaResourceHistoryId))

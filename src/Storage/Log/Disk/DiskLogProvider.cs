@@ -5,11 +5,13 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Log
 {
 	/// <summary>
 	/// A durable disk log provider. One process should own a given root.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
 	/// <remarks>
 	/// Failure model: this provider survives process crash and reopen of the same
@@ -36,7 +38,8 @@ namespace BigRedProf.Data.Storage.Log
 	/// <c>FileStream.Flush(true)</c> and same-volume rename. Directory fsync is
 	/// not portable on netstandard2.1 and is not attempted.
 	/// </remarks>
-	internal sealed class DiskLogProvider : ILogProvider, IDisposable
+	[Experimental("BRPSTORAGE001")]
+	public sealed class DiskLogProvider : IDisposable
 	{
 		#region static fields
 		private static readonly object RegistryGate = new object();
@@ -76,7 +79,7 @@ namespace BigRedProf.Data.Storage.Log
 		/// </summary>
 		/// <param name="rootDirectory">The storage root. Must not be null or whitespace.</param>
 		/// <param name="faultHook">The fault hook. Must not be null.</param>
-		public DiskLogProvider(
+		internal DiskLogProvider(
 			string rootDirectory,
 			ILogFaultHook faultHook
 		)
@@ -117,9 +120,19 @@ namespace BigRedProf.Data.Storage.Log
 		#endregion
 
 		#region methods
-		/// <inheritdoc/>
-		public ValueTask<ILogReplica> CreateAsync(
+		/// <summary>
+		/// Creates a new replica. Fails if the log identifier already exists at this location.
+		/// </summary>
+		/// <param name="definition">The immutable definition. Must not be null.</param>
+		/// <param name="segmentCapacityBits">The positive segment capacity for this Log, fixed
+		/// now and persisted immutably in the disk manifest. Disk-provider configuration, not
+		/// part of <paramref name="definition"/>.</param>
+		/// <param name="initialToken">The initial writer token. Must not be null. Empty tokens are allowed.</param>
+		/// <param name="cancellationToken">The cancellation token.</param>
+		/// <returns>A handle to the new replica.</returns>
+		internal ValueTask<ILogReplica> CreateAsync(
 			LogDefinition definition,
+			long segmentCapacityBits,
 			Code initialToken,
 			CancellationToken cancellationToken = default
 		)
@@ -165,6 +178,7 @@ namespace BigRedProf.Data.Storage.Log
 				DiskLogStore store = DiskLogStore.Create(
 					logDirectory,
 					definition,
+					segmentCapacityBits,
 					initialToken,
 					_faultHook
 				);
@@ -174,8 +188,13 @@ namespace BigRedProf.Data.Storage.Log
 			}
 		}
 
-		/// <inheritdoc/>
-		public ValueTask<ILogReplica> OpenAsync(
+		/// <summary>
+		/// Opens an existing replica by log identifier.
+		/// </summary>
+		/// <param name="logId">The log identifier. Must not be empty.</param>
+		/// <param name="cancellationToken">The cancellation token.</param>
+		/// <returns>A handle to the stored replica.</returns>
+		internal ValueTask<ILogReplica> OpenAsync(
 			Guid logId,
 			CancellationToken cancellationToken = default
 		)
@@ -196,17 +215,22 @@ namespace BigRedProf.Data.Storage.Log
 		/// Creates a replica and returns a consumer handle.
 		/// </summary>
 		/// <param name="definition">The immutable definition. Must not be null.</param>
+		/// <param name="segmentCapacityBits">The positive segment capacity for this Log, fixed
+		/// now and persisted immutably in the disk manifest. Disk-provider configuration, not
+		/// part of <paramref name="definition"/>.</param>
 		/// <param name="initialToken">The initial writer token. Must not be null.</param>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>A consumer handle bound to the new replica.</returns>
 		public async ValueTask<ILog> CreateLogAsync(
 			LogDefinition definition,
+			long segmentCapacityBits,
 			Code initialToken,
 			CancellationToken cancellationToken = default
 		)
 		{
 			ILogReplica replica = await CreateAsync(
 				definition,
+				segmentCapacityBits,
 				initialToken,
 				cancellationToken
 			).ConfigureAwait(false);

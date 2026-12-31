@@ -1,12 +1,15 @@
 using BigRedProf.Data.Storage.Log;
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace BigRedProf.Data.Storage.Chronicles
 {
 	/// <summary>
 	/// Identifies a complete transaction boundary in one specific Chronicle history.
+	/// Experimental. No API stability promise before v1 freeze.
 	/// </summary>
-	internal sealed class ChronicleBookmark : IEquatable<ChronicleBookmark>
+	[Experimental("BRPSTORAGE001")]
+	public sealed class ChronicleBookmark : IEquatable<ChronicleBookmark>
 	{
 		#region constructors
 		/// <summary>

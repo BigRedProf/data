@@ -226,13 +226,6 @@ namespace BigRedProf.Data.Storage.Test.Chronicles
 				return _inner.VerifyAsync(bookmark, cancellationToken);
 			}
 
-			public ValueTask<SegmentDigests> GetSegmentDigestsAsync(
-				long segmentNumber,
-				CancellationToken cancellationToken = default
-			)
-			{
-				return _inner.GetSegmentDigestsAsync(segmentNumber, cancellationToken);
-			}
 			#endregion
 		}
 
