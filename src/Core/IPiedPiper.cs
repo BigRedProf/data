@@ -227,6 +227,9 @@ namespace BigRedProf.Data.Core
 		/// <param name="code">The packed model.</param>
 		/// <param name="schemaId">The schema identifier.</param>
 		/// <returns>The model.</returns>
+		/// <exception cref="System.IO.EndOfStreamException">
+		/// The decoder reads or aligns past <see cref="Code.Length"/>.
+		/// </exception>
 		M UnpackModel<M>(Code code, AttributeFriendlyGuid schemaId);
 
 		/// <summary>
@@ -252,6 +255,9 @@ namespace BigRedProf.Data.Core
 		/// <param name="code">The packed model.</param>
 		/// <param name="schemaId">The schema identifier.</param>
 		/// <returns>The model.</returns>
+		/// <exception cref="System.IO.EndOfStreamException">
+		/// The decoder reads or aligns past <see cref="Code.Length"/>.
+		/// </exception>
 		object UnpackModel(Code code, AttributeFriendlyGuid schemaId);
 
 		/// <summary>
