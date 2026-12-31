@@ -514,8 +514,7 @@ namespace BigRedProf.Data.Core
 
 			M model;
 			PackRat<M> packRat = GetPackRat<M>(schemaId);
-			MemoryStream memoryStream = new MemoryStream(code.ByteArray);
-			using (StreamBitReader codeReader = new StreamBitReader(memoryStream))
+			using (BoundedBitReader codeReader = new BoundedBitReader(code))
 			{
 				model = packRat.UnpackModel(codeReader);
 			}
@@ -635,8 +634,7 @@ namespace BigRedProf.Data.Core
 
 			object model;
 			IWeaklyTypedPackRat packRat = GetPackRat(schemaId);
-			MemoryStream memoryStream = new MemoryStream(code.ByteArray);
-			using (StreamBitReader codeReader = new StreamBitReader(memoryStream))
+			using (BoundedBitReader codeReader = new BoundedBitReader(code))
 			{
 				model = packRat.UnpackModel(codeReader);
 			}
